@@ -91,6 +91,11 @@ def export():
     # Repair the source snapshot before shape keys and AUTO comparison. A global
     # weight scale must not make otherwise unchanged State islands look edited.
     check_armature(obj)
+    # Freeze key masks before vertex group filtering changes their values.
+    morphs=plan.get('morphs',[])
+    if morphs:
+        from morphs import prepare_snapshot_morphs
+        prepare_snapshot_morphs(obj,morphs)
     weights_report={'source':apply_snapshot_weights(obj)}
     if 'weight_preview' in plan and weights_report['source']!=plan['weight_preview']:
         raise ValueError('快照与导出检查的权重统计不一致，请重新导出')
@@ -116,11 +121,7 @@ def export():
         )
         if len(rig.data.bones)!=expected_bones:
             raise ValueError('物理骨快照与导出计划不一致')
-        morphs=plan.get('morphs',[])
-        if morphs:
-            from morphs import prepare_snapshot_morphs
-            prepare_snapshot_morphs(obj,morphs)
-        else:
+        if not morphs:
             bake_snapshot_mix(obj)
         obj.data.update()
         # Resolve source slot identities before replacing materials; clear() resets face indices.
@@ -198,7 +199,7 @@ def export():
         if morphs:
             from morph_bones import apply_morph_bones_to_snapshot
             native_set={n for n,_ in plan['native_bones']} if plan.get('native_bones') else None
-            mb=apply_morph_bones_to_snapshot(obj,rig,morphs,native_bones=native_set)
+            mb=apply_morph_bones_to_snapshot(obj,rig,morphs,native_bones=native_set,namespace=plan['package'])
             (out/'morph_bones.json').write_text(json.dumps(mb,ensure_ascii=False,indent=2),encoding='utf8')
             print('SP_MORPH_BONES',mb['stats'],flush=True)
         factor=Matrix.Scale(100.,4)

@@ -442,7 +442,10 @@ struct FSPSettings {
             }
         }
         for(const auto& R:Routes){
-            if(HasControls() && R.First==INDEX_NONE)return Fail(TEXT("route missing first binding"));
+            // A linked accessory can have only morphs. Its predicate reads the
+            // originating control from the shared panel, without a local switch.
+            if(R.First==INDEX_NONE && R.ReferenceSlotIndex==INDEX_NONE)
+                return Fail(TEXT("route missing a reference section"));
             for(const auto& Pair:R.Mirrors)if(!R.Visibility.Contains(Pair.Key))return Fail(TEXT("mirror target lacks visibility rule"));
             for(const auto& Pair:R.VisibilityFollowers)if(R.Visibility.Contains(Pair.Key))return Fail(TEXT("visibility follower overlaps controlled slot"));
             if(R.Visibility.Num()!=R.Mirrors.Num())return Fail(TEXT("route visibility rule count mismatch"));
@@ -579,6 +582,12 @@ struct FSPSettings {
                     Group.PlayingSave=FName(*FString::Printf(TEXT("MorphPlaying_%08X"),Id));
                 }
             }
+        }
+        for(int32 I=0;I<Routes.Num();++I){
+            const auto& R=Routes[I];
+            if(HasControls() && R.First==INDEX_NONE && R.VisibilityFollowers.IsEmpty() &&
+               !Morphs.ContainsByPredicate([&](const auto& M){return M.Route==I;}))
+                return Fail(TEXT("route has no controls, visibility followers or morphs"));
         }
         if(!HasPanel() && (HasVisibilityFollowers() || HasDynamics())){
             Widget=Base+TEXT("/WBP_SPMotion");

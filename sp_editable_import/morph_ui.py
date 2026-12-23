@@ -13,6 +13,7 @@ from bpy.props import (
 )
 
 from . import graph, morphs
+from . import morph_graph
 
 
 class SPMorphItem(bpy.types.PropertyGroup):
@@ -167,6 +168,7 @@ class SPFORGE_PT_morphs(bpy.types.Panel):
         keys = obj.data.shape_keys
         top = ui.row(align=True)
         top.operator('spforge.morph_sync', icon='FILE_REFRESH')
+        ui.prop(ctx.scene,'sp_morph_inherit')
         if not keys or len(keys.key_blocks) <= 1:
             ui.label(text='当前网格没有相对形态键', icon='INFO')
             return
@@ -181,6 +183,17 @@ class SPFORGE_PT_morphs(bpy.types.Panel):
         if not 0 <= idx < len(obj.sp_morphs):
             return
         item = obj.sp_morphs[idx]
+        button=ui.operator('spforge.morph_node',text='添加或定位形态键节点',icon='NODETREE')
+        button.key_name=item.key_name
+        button.scope=obj['sp_id']
+        node=morph_graph.node_for(obj,item.key_name)
+        if node:
+            ui.label(text='蓝图连线优先，断开后可用下方设置',icon='INFO')
+            for pin in node.inputs:
+                if pin.is_linked:
+                    source=pin.links[0].from_node
+                    caption=getattr(source,'caption','') or source.label or source.name
+                    ui.label(text=pin.name+' · '+caption,icon='LINKED')
         box = ui.box()
         box.prop(item, 'mode')
         if item.mode == 'BAKE':
@@ -194,12 +207,14 @@ class SPFORGE_PT_morphs(bpy.types.Panel):
             box.prop(item, 'playing')
         elif item.mode == 'FOLLOW':
             row = box.row(align=True)
+            row.enabled=not (node and node.inputs[0].is_linked)
             row.prop(item, 'follow_slot')
-            row.context_pointer_set('sp_morph_target_field', 'follow_slot')
+            row.context_string_set('sp_morph_target_field', 'follow_slot')
             row.menu(SPFORGE_MT_morph_slots.bl_idname, text='', icon='DOWNARROW_HLT')
             row = box.row(align=True)
+            row.enabled=not (node and node.inputs[0].is_linked)
             row.prop(item, 'follow_control')
-            row.context_pointer_set('sp_morph_target_field', 'follow_control')
+            row.context_string_set('sp_morph_target_field', 'follow_control')
             row.menu(SPFORGE_MT_morph_controls.bl_idname, text='', icon='DOWNARROW_HLT')
             if item.follow_control:
                 box.prop(item, 'follow_choice')
@@ -213,22 +228,25 @@ class SPFORGE_PT_morphs(bpy.types.Panel):
         cond = box.box()
         cond.label(text='生效条件（可选）', icon='FILTER')
         row = cond.row(align=True)
+        row.enabled=not (node and node.inputs[1].is_linked)
         row.prop(item, 'condition_slot')
-        row.context_pointer_set('sp_morph_target_field', 'condition_slot')
+        row.context_string_set('sp_morph_target_field', 'condition_slot')
         row.menu(SPFORGE_MT_morph_slots.bl_idname, text='', icon='DOWNARROW_HLT')
         row = cond.row(align=True)
+        row.enabled=not (node and node.inputs[1].is_linked)
         row.prop(item, 'condition_control')
-        row.context_pointer_set('sp_morph_target_field', 'condition_control')
+        row.context_string_set('sp_morph_target_field', 'condition_control')
         row.menu(SPFORGE_MT_morph_controls.bl_idname, text='', icon='DOWNARROW_HLT')
         if item.condition_control:
             cond.prop(item, 'condition_choice')
         if item.condition_slot or item.condition_control:
             cond.prop(item, 'condition_invert')
-        ui.label(text='导出为 SP_MB_* 辅助骨 · 0 原生 MorphTarget', icon='BONE_DATA')
+        ui.label(text='导出时自动生成辅助骨，形变为近似值', icon='BONE_DATA')
 
 
 CLASSES = (
     SPMorphItem,
+    *morph_graph.CLASSES,
     SPFORGE_OT_morph_sync,
     SPFORGE_OT_morph_pick_slot,
     SPFORGE_OT_morph_pick_control,

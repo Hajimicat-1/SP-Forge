@@ -513,7 +513,7 @@ int32 USPCheckCommandlet::Main(const FString& Params)
         if(!Result)UE_LOG(LogTemp,Display,TEXT("SP_MOTION_SILENT DONE"));
         return Result;
     }
-    if(FParse::Param(*Params,TEXT("CheckMorphs")) || (!Config.HasControls() && Config.HasMorphs())){
+    if(FParse::Param(*Params,TEXT("CheckMorphs")) || (Config.Routes[Config.Local].First==INDEX_NONE && Config.HasMorphs())){
 #include "CheckMorphs.inl"
     }
     const auto& First=Config.LocalFirst();const int32 Part=First.Slots[0];
@@ -813,7 +813,7 @@ int32 USPCheckCommandlet::Main(const FString& Params)
 
     // Load an already-built sibling in this same world. Exercise its real host
     // and UI with two independent components, even if they share slot indices.
-    if(Config.Local>0 && !Cold && !Config.ReuseHost){
+    if(Config.Local>0 && !Cold && !Config.ReuseHost && Config.Routes[0].First!=INDEX_NONE){
         const auto& R=Config.Routes[0];const auto& Foreign=Config.FirstBinding(R);
         const auto& Path=R.Peers[0];
         auto* OtherMesh=LoadObject<USkeletalMesh>(nullptr,*(Path+TEXT(".")+FPackageName::GetShortName(Path)));

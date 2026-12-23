@@ -222,6 +222,20 @@ def classify_actor(blob: bytes, mesh_pkg: str, native_post: str) -> dict | None:
         pkg_idx = idx & 0x3FFFFFFF
         return imports[pkg_idx] if pkg_idx < len(imports) else None
 
+    # Both the leader and the PABP must be active bindings. A follower
+    # or another export can reference a package in the same import table.
+    for field_name, target, suffix in (("LeaderMeshAsset", mesh_pkg, ""), ("PABP", source, "_C")):
+        entry = fields.get(field_name)
+        if not entry or entry[3] != ["ObjectProperty"] or len(entry[-1]) != 4:
+            return None
+        ref, = struct.unpack("<i", entry[-1])
+        if ref_to_package(ref) != target:
+            return None
+        public_index = indices[-ref - 1][0]
+        offset = h[6] + public_index * 8
+        if offset + 8 > h[7] or blob[offset:offset+8] != _u64_name(target.rsplit("/",1)[-1]+suffix):
+            return None
+
     follow_pkgs: list[str] = []
     follow_field = fields.get("FollowMeshAsset")
     if (

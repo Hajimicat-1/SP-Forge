@@ -65,10 +65,6 @@ def has_panel(plan):
 def host_required(plan):
     return (has_panel(plan) and not plan.get('passive_palette')) or dynamics(plan) or bool(visibility_sync(plan))
 
-def _needs_cold_start_follower(plan,follow_packages,has_store,redirect_follower_cands):
-    return bool((plan.get('morphs') or plan.get('controls') or plan.get('plot_packages'))
-                and not follow_packages and has_store and redirect_follower_cands)
-
 def verify(a,p):
     info=decode(a);boundary=preflight(a,info);first=info['first'];slots=p['slots']
     skin=first['skin']
@@ -111,11 +107,7 @@ def verify(a,p):
         extra['morph_runtime']=p.get('morph_runtime',{})
     if p.get('native_bones'):
         from physics_check import verify_physics_mesh
-        phys_plan=p
-        if p.get('morph_bone_count'):
-            mb_pairs=[[b['bone'],b['parent']] for m in p.get('morphs',()) for b in m.get('bones',())]
-            phys_plan={**p,'native_bones':list(p['native_bones'])+mb_pairs}
-        extra['physics']=verify_physics_mesh(a,phys_plan,info)
+        extra['physics']=verify_physics_mesh(a,p,info)
     return dict(**extra,hair=hair,direct=direct,section_triangles=[s['triangles'] for s in first['sections']],package=p['package'],bones=info['bones'],slots=info['slots'],uv=first['uv'],triangles=first['triangles'],vertices=first['vertices'],lods=info['n'],lod_hash=first['sha256'],boundary=boundary,mapping=p.get('mapping'),weights=p['weight_report'],controls=p['controls'],passive_palette=bool(p.get('passive_palette')),post_process=post,panel=p.get('widget_namespace',p['namespace']) if has_panel(p) else None,peers=p.get('peer_meshes',[]),placeholders=[s['slot'] for s in slots if s['placeholder']])
 
 def regular_path(path):
@@ -373,7 +365,9 @@ def run():
                         plot_skipped_disguise[actor_pkg]=info.get('reason','foreign disguise')
                         print(p['object'],'拦截异角伪装剧情演员',actor_pkg,info.get('reason',''),flush=True)
                         return True
-                    if info['kind']=='dealer_follow' or explicit_follower:
+                    # A no-post mesh cannot safely replace the actor's own
+                    # animation with a passthrough host. Preserve its route.
+                    if info['kind']=='dealer_follow' or explicit_follower or not p['post']:
                         chosen=None
                         cand_sources=[]
                         if explicit_follower:
@@ -403,7 +397,7 @@ def run():
                             break
                         if not chosen:warn(actor_pkg+' · 没有可用的独立跟随挂件，保留剧情原设置')
                         redirected_for_morphs=False
-                        if info['kind']=='dealer_follow' and not explicit_follower and p.get('morphs'):
+                        if info['kind']=='dealer_follow' and p['post'] and not explicit_follower and p.get('morphs'):
                             host=p['namespace']+'/ABP_CloakHost'
                             redirected,imports=redirect_actor(raw,p['package'],p['post'],host)
                             prior=actors.get(actor_pkg)
@@ -412,14 +406,14 @@ def run():
                             if actor_pkg not in p['plot_packages']:p['plot_packages'].append(actor_pkg)
                             redirected_for_morphs=True
                         rec=dict(
-                            kind=info['kind'],follower=chosen,
+                            kind=info['kind'] if p['post'] else 'preserve_actor_post',follower=chosen,
                             candidates=list(info.get('follower_candidates',())),
                             has_part_config=bool(info.get('has_part_config')),
                         )
                         if redirected_for_morphs:
                             rec['redirected_for_morphs']=True
                         plot_preserved[actor_pkg]=rec
-                        print(p['object'],'保留原牌桌/跟随剧情演员',actor_pkg,'-> 启动件:',chosen,
+                        print(p['object'],'剧情跟随处理',actor_pkg,'-> 启动件:',chosen,
                               '(含形态骨接管)' if redirected_for_morphs else '',flush=True)
                         return True
                     host=p['namespace']+'/ABP_CloakHost'
@@ -428,8 +422,7 @@ def run():
                     require(prior is None or prior==(redirected,imports),'同一剧情演员匹配到不同的角色面板 '+actor_pkg)
                     actors[actor_pkg]=(redirected,imports)
                     if actor_pkg not in p['plot_packages']:p['plot_packages'].append(actor_pkg)
-                    for cand_pkg in info.get('follower_candidates',()):
-                        redirect_follower_cands.append((cand_pkg,raw))
+                    redirect_follower_cands.append((actor_pkg,raw,tuple(info.get('follower_candidates',()))))
                     return True
                 if p.get('plot_sources'):
                     for item in p['plot_sources']:
@@ -454,37 +447,33 @@ def run():
                             register_plot_actor(raw,source_package=pda_pkg)
                 elif not local_actors:
                     warn(p['object']+' · 未找到剧情源，未修改剧情路由')
-                if _needs_cold_start_follower(p,p['follow_packages'],store is not None,redirect_follower_cands):
-                    # Cold-start safety net: pick one clean co-skeleton follower (Hat > Hair) without existing PABP
-                    # so ABP_SPFollowEntry can bootstrap WBP_Cloak even when Body starts with PP disabled.
-                    ranked=[];seen_cand=set()
-                    for idx_c,(cand_pkg,actor_raw) in enumerate(redirect_follower_cands):
-                        if cand_pkg.casefold() in seen_cand or cand_pkg.casefold() in plan_mesh_packages:continue
-                        seen_cand.add(cand_pkg.casefold())
-                        low_leaf=cand_pkg.rsplit('/',1)[-1].lower()
-                        prio=0 if 'hat' in low_leaf else (1 if 'hair' in low_leaf else 2)
-                        ranked.append((prio,idx_c,cand_pkg,actor_raw))
-                    ranked.sort(key=lambda item:(item[0],item[1]))
-                    for _,_,cand_pkg,actor_raw in ranked:
-                        fraw=store.read_package(cand_pkg)
-                        if not fraw:continue
-                        try:
-                            checked_pkg=valid_pkg(inspect_follower(fraw,p['skeleton']))
-                            if checked_pkg.casefold() in plan_mesh_packages:continue
-                            if checked_pkg!=cand_pkg:continue
-                            if checked_pkg.casefold() in follow_owners and follow_owners[checked_pkg.casefold()]!=p['namespace']:
+                if store is not None and has_panel(p):
+                    # Resolve each actor independently. A single accessory may
+                    # cover several actors, but an unrelated actor needs its own.
+                    for actor_pkg,actor_raw,options in redirect_follower_cands:
+                        def priority(path):
+                            leaf=path.rsplit('/',1)[-1].lower()
+                            return (path not in followers,0 if 'hat' in leaf else 1 if 'hair' in leaf else 2)
+                        for cand_pkg in sorted(dict.fromkeys(options),key=priority):
+                            folded=cand_pkg.casefold()
+                            if folded in plan_mesh_packages or follow_owners.get(folded,p['namespace'])!=p['namespace']:
                                 continue
-                            check_follower_route(actor_raw,p['package'],p['post'],checked_pkg)
-                        except ValueError:
-                            continue
-                        prior_f=followers.get(checked_pkg)
-                        require(prior_f is None or prior_f==(fraw,p['skeleton']),'同一跟随启动件匹配到不同骨架 '+checked_pkg)
-                        followers[checked_pkg]=(fraw,p['skeleton'])
-                        if not prior_f:
-                            follow_owners[checked_pkg.casefold()]=p['namespace']
-                            p['follow_packages'].append(checked_pkg)
-                        print(p['object'],'冷启动共骨架跟随保护',checked_pkg,flush=True)
-                        break
+                            fraw=store.read_package(cand_pkg)
+                            if not fraw:continue
+                            try:
+                                checked_pkg=valid_pkg(inspect_follower(fraw,p['skeleton']))
+                                if checked_pkg!=cand_pkg:continue
+                                check_follower_route(actor_raw,p['package'],p['post'],checked_pkg)
+                            except (ValueError,KeyError):
+                                continue
+                            prior_f=followers.get(checked_pkg)
+                            require(prior_f is None or prior_f==(fraw,p['skeleton']),'同一启动件匹配到不同骨架 '+checked_pkg)
+                            if not prior_f:
+                                followers[checked_pkg]=(fraw,p['skeleton'])
+                                follow_owners[folded]=p['namespace']
+                                p['follow_packages'].append(checked_pkg)
+                            print(p['object'],'冷启动共骨架跟随保护',actor_pkg,checked_pkg,flush=True)
+                            break
                 if p['plot_packages']:
                     print(p['object'],'接管显式后处理的剧情演员',len(p['plot_packages']),flush=True)
                 if p['follow_packages']:
@@ -584,6 +573,18 @@ def run():
                         slot.update(tris=n or 1,placeholder=not n)
                     p['mapping']=mapping;save(LOG/f'mapping{i}.json',mapping)
                     status(f"变体 {p['object']} · 原生 {mapping['native_faces']} 面 · 编辑副本 {mapping['edited_faces']} 面")
+            if p.get('morphs'):
+                require(p.get('morph_bone_count') and p.get('native_bones'),'形态键快照或原始骨架清单丢失')
+                sampling=(render or {}).get('sampling')
+                if sampling and sampling['bone_count'] is not None:
+                    sampling['bone_count']+=p['morph_bone_count']
+                stats=p['morph_bones_report']
+                scene_checks[p['package']]['shape_keys']=[
+                    dict(label=m['label'],mode=m['mode'],max_mm=m['max_error_mm'],mean_mm=m['mean_error_mm'])
+                    for m in p['morphs']]
+                print(f"{p['object']} · 最大形变误差 {stats['max_error_mm']} mm",flush=True)
+                if stats['max_error_mm']>1:
+                    warn(f"{p['object']} · 最大形变误差 {stats['max_error_mm']} mm，建议核对权重与形态范围")
             p['weight_report']=weights;save(LOG/f'weights{i}.json',weights)
             # Same leaf across Hero/Boss/NPC must never overwrite an earlier FBX.
             fbx=project/str(i)/(p['object']+'.fbx')

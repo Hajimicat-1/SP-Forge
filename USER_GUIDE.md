@@ -1,4 +1,4 @@
-# SP Forge 1.5.0 user guide for Windows
+# SP Forge 1.6.0 user guide for Windows
 
 **Game compatibility** — Direct loading from `~mods` failed in a reported test on game version 1.0.0.31. SP Forge builds and checks packages offline. It does not provide a game loader. The new scene compatibility behavior has been checked in the editor. In-game behavior needs separate verification.
 
@@ -11,7 +11,7 @@ SP Forge lets you edit a Silver Palace character in Blender and start a local Un
 ### For editing
 
 1. Use **Windows x64** and **Blender 5.0**. Testing used Blender 5.0.1.
-2. Download [`sp_editable_import-1.5.0.zip`](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.5.0/sp_editable_import-1.5.0.zip) from the release assets. Leave it zipped. Restart Blender after updating an existing installation.
+2. Download [`sp_editable_import-1.6.0.zip`](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.0/sp_editable_import-1.6.0.zip) from the release assets. Leave it zipped. Restart Blender after updating an existing installation.
 3. In Blender, open **Edit → Preferences → Get Extensions**. Open the menu at the upper right, choose **Install from Disk**, and select the ZIP. Enable **SP Forge - Silver Palace** if needed.
 4. Move the pointer over the 3D Viewport and press **N**. Open the sidebar tab beginning with **SP**. The top panel heading includes **SP Forge**.
 
@@ -181,17 +181,38 @@ A body and a hair mesh may share the same panel in a joint package. Their color 
 
 ## Bone-driven shape keys
 
-Expand **形态键（骨骼驱动）** in the SP sidebar to turn Blender relative shape keys into runtime controls without relying on native UE `UMorphTarget` assets.
+You can keep a whole outfit on one mesh. Make relative shape keys in Blender as usual. A key controls the vertices you edited, including any vertex group mask. A material link determines **when** the key runs. It does not restrict the key to the faces of that material.
 
-1. Author relative shape keys on the mesh in Blender (leave `Basis` as the rest shape). Click **同步形态键** to populate the list.
-2. Choose a mode per shape key:
-   - **静态烘焙 (`BAKE`, default)** — Bakes the current value into the exported rest mesh (`0` extra bones).
-   - **手动滑杆 (`MANUAL`)** — Adds a `0..1` slider to the in-game `WBP_Cloak` panel (saved per character).
-   - **跟随槽位/开关 (`FOLLOW`)** — Automatically drives `0` or `1` from a SP-Forge material slot visibility or switch/outfit choice, with optional inversion. In multi-mesh builds, matching `FOLLOW` shape keys on companion meshes inherit the same follow binding automatically.
-   - **循环动画 (`ANIMATED`)** — Ping-pongs continuously between `0` and `1` with a speed slider (`0.1..2.0`) and Play/Pause checkbox, phase-synchronized across peers even while the panel is closed.
-3. Optional **联动组 (`group`)** lets multiple keys share one control (`SYNC` moves together; `SEQUENCE` ramps sequentially in list order), and **条件开关** gates any key so it evaluates to `0` when its predicate is inactive.
+### Follow a material or switch
 
-During export, SP Forge decomposes each runtime shape key into parent-exclusive `SP_MB_*` helper bones (`<= 8` influences/vertex, `<= 256` bones/section, `0` native `UMorphTarget` assets) driven by additive `ModifyBone` nodes in `ABP_CloakHost`.
+1. Create a relative key on the imported mesh. For example, sculpt an undershirt to fit beneath a jacket. Keep Basis as the rest shape.
+2. In the SP part graph, assign the jacket material to its original material instance and wire its visibility to a switch or an outfit group.
+3. Select that custom material node, open **形态键** in the graph header and choose the key. SP Forge adds a shape key node and connects **形态联动** to **跟随显隐**. The green material link and the purple visibility link stay in place.
+4. Use **反向跟随** to reverse the effect. To require another part to be visible as well, connect that part or switch to **生效条件**. Multiple conditions must all match.
+5. Run the export check and build the mod. Inspect **查看场景兼容清单** for the estimated rest-pose error of each key. Check the deformation in motion in your game.
+
+A link from a material follows its actual outfit branch, including parent switches. A link from a switch follows the specified choice, starting at 0 for the first choice. Graph links take precedence over the text fields in the sidebar. A renamed material or a new shortcut keeps its graph link. If you rename or delete a Blender shape key, synchronize the list and replace the affected node.
+
+### Sliders, loops and linked parts
+
+Open **形态键（骨骼驱动）** and click **同步相对形态键**. Use **添加或定位形态键节点** to work in the graph, or set the mode in the sidebar.
+
+| Mode | Behavior |
+| --- | --- |
+| 静态烘焙 · BAKE | The current shape is baked into the mesh. This is the default. |
+| 手动滑块 · MANUAL | A saved slider controls the key from 0 to 1. |
+| 随部件联动 · FOLLOW | A switch or outfit choice drives the value to 0 or 1. |
+| 循环动画 · ANIMATED | The key moves back and forth. The panel provides playback and speed controls. |
+
+For one slider or loop driving several keys, enter the same group name. Use SYNC to move together or SEQUENCE for consecutive segments numbered from 0. Use different group names for independent controls.
+
+To drive a hat from a body switch, create the shape node on the hat and connect the body material or switch to it in the same character graph. Select both meshes for the batch. The optional **跨网格继承同名形态** setting starts off. When enabled, unconfigured keys can inherit a same-name FOLLOW or group rule. An explicit BAKE selection or an individual configuration takes precedence. Use explicit links when more than one mesh could supply the same rule.
+
+### Deformation limits
+
+The exporter approximates the shape with helper bones in the temporary export copy. You do not need to create these bones or paint their weights yourself. The animation host drives them while the original skeleton stays external. The exporter preserves original bone order, supports up to eight influences per vertex and requires fewer than 256 weighted bones per section. A vertex already using eight weights can use a dedicated child for one moving key. If the remaining budget cannot represent overlapping keys, reduce overlap or simplify weights before rebuilding.
+
+The report estimates displacement error at rest after weight quantization. Blended joints can differ in motion. The generated mesh has no native UE MorphTargets. Meshes with original facial expressions remain protected from export. AUTO State mapping requires a unique match for each edited island. If one cannot be found, use **统一使用当前造型** when you want both bodies to share geometry, or edit the State separately.
 
 ## Add a physics chain
 
@@ -321,7 +342,7 @@ Open **查看场景兼容清单** in the build status area to see `compatibility
 
 - **Team and plot-proxy visibility (`CDA_PawnAvatar_*`)** — Scans both `InstanceCharacterData/` and `PlotProxy/Character/` to register resident added slots and default-visible switchable slots into the character's `MainBody` visibility groups so parts remain visible on team and office/plot screens without any external loader module.
 - **Character showcase and cutscenes (`CharShow`, `Ultimate`, `GaCha`, `SeqRes`, `InteractableObjectActor`)** — Clears conflicting `OverrideMaterials` slots on `CharShow_<Hero>_Role.umap` (only when a non-placeholder slot conflicts with the level override; otherwise no `.umap` is emitted) and clears `bDisablePostProcessBlueprint` on target body components across showcase, ultimate, gacha, sequence, and interactable Blueprints/levels.
-- **Plot actors, budgeted-tick recovery and co-skeleton followers (`PDA_*`)** — Routes same-character plot actors (including actors without an explicit native post-process reference when a single `PABP` is present) to `ABP_CloakHost`, wakes null-`PostProcessAnimInstance` and throttled `USkeletalMeshComponentBudgeted` peers while keeping paused/frozen team proxies disabled, runs a persistent adaptive `SPWakeHost` watchdog (`0.15s <-> 0.5s`) on `ABP_CloakHost`, filters foreign disguise actors, and preserves card/dealer actors while embedding `ABP_SPFollowEntry` into an eligible co-skeleton accessory (verified with `SPCheck -FollowTest` and `SPCheck -CheckMorphs`).
+- **Plot actors and preview recovery** — Checks the actor's actual leader and post-process binding before routing it. A target without its own native post-process retains the actor's route. An eligible unselected accessory can provide a fallback entry when the body cannot start its panel. The report lists the resulting overrides. Include your edited accessories in the same batch to keep them out of fallback selection. Separate mods targeting the same paths can still conflict.
 
 Test several trips between gameplay, team preview and character view. Check that colors, physics and visibility survive re-entry. A preview in a separate world with no active controller still needs an entry point.
 
@@ -350,7 +371,7 @@ For a specific target, enter one or more paths to compatible Hero, Boss or NPC b
 
 ## Limits and tested scope
 
-- Testing used Blender 5.0.1, UE 5.4.4 and CPython 3.14 x64. The 1.5.0 checks included an accessory-only build, batch packaging, team previews and a physics-only build. Earlier game feedback applies to earlier builds.
+- Testing used Blender 5.0.1, UE 5.4.4 and CPython 3.14 x64. The 1.6.0 checks included material links, standalone accessories, mixed physics and shape keys, preview recovery, State mapping and a synthetic cross-directory target. Earlier game feedback applies to earlier builds.
 - Real hair testing used Ashley. Synthetic two-LOD tests covered hair without special effects, empty or missing dynamic parameters and repeated materials. Unsupported structures such as weighted whole-mesh sampling, bone-filtered regions, ambiguous derived slots, cloth or native morph targets may stop export. The body export path does not reconstruct area-weighted sampling regions.
 - Distant levels reuse the edited LOD0 geometry at the recorded screen-size thresholds. Complex meshes may cost more to render at a distance.
 - Container checks and editor tests do not establish in-game compatibility. Appearance, physics and controls still need testing in the intended game version.

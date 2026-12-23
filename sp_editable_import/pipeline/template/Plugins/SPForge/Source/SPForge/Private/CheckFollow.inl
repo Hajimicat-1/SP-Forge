@@ -1,9 +1,11 @@
 // Run after the regular host and save/load checks in an independent world.
 // The temporary carrier uses the same skeleton, never a production mesh edit.
 {
-    SP_REQUIRE(!Config.Followers.IsEmpty() && !Config.Post.IsEmpty(),"follower test has a native route");
-    auto* Native=LoadClass<UAnimInstance>(nullptr,*(Config.Post+TEXT(".")+FPackageName::GetShortName(Config.Post)+TEXT("_C")));
-    SP_REQUIRE(Native && Native!=Host,"official body post-process stand-in");
+    SP_REQUIRE(!Config.Followers.IsEmpty(),"follower test has a carrier");
+    // A retargeted mesh may have no native post-process. Exercise the
+    // carrier before the generated host is installed in that case too.
+    UClass* Native=Config.Post.IsEmpty()?nullptr:LoadClass<UAnimInstance>(nullptr,*(Config.Post+TEXT(".")+FPackageName::GetShortName(Config.Post)+TEXT("_C")));
+    SP_REQUIRE((Config.Post.IsEmpty() || Native) && Native!=Host,"independent body post-process or no native post");
     Mesh->SetPostProcessAnimBlueprint(Native);
     Target->RegisterComponent();
     Target->SetLastRenderTime(W->GetTimeSeconds());
@@ -17,8 +19,8 @@
             W->GetLatentActionManager().ProcessLatentActions(nullptr,1.f/60.f);
         }
     };
-    SP_REQUIRE(Target->GetPostProcessInstance() && Target->GetPostProcessInstance()->GetClass()==Native,
-               "body is running the original graph");
+    SP_REQUIRE(Native?(Target->GetPostProcessInstance() && Target->GetPostProcessInstance()->GetClass()==Native):
+               !Target->GetPostProcessInstance(),"body has the expected original post-process state");
     int32 Number=0;
     for(const FString& Package:Config.Followers){
         auto* Entry=Cast<UAnimBlueprintGeneratedClass>(LoadClass<UAnimInstance>(nullptr,*(Package+TEXT(".ABP_SPFollowEntry_C"))));

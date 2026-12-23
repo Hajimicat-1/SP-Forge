@@ -397,9 +397,7 @@ void MotionPreview(FPanelGraph& G,PPin In,PPin Mesh,PPin ClassOK,bool bForceAnim
     BaseOk=G.Branch(BaseOk,Paused,47,87)->GetElsePin();
     BaseOk=G.Branch(BaseOk,NoUpdate,48,87)->GetElsePin();
     BaseOk=G.Branch(BaseOk,Follow,49,87)->GetElsePin();
-    if(bForceAnimTick){
-        BaseOk=PromoteAnimTick(G,BaseOk,Mesh,Tick->GetReturnValuePin(),HasBPAnim,50,80);
-    }
+
     auto* Try=G.Branch(BaseOk,NeedsWake,50,87)->GetThenPin();
     Try=G.Branch(Try,Seen->GetReturnValuePin(),51,87)->GetElsePin();
     auto* Prior=G.Array(TEXT("Array_Contains"),G.Get(PriorMotion,43,101),44,101);
@@ -410,6 +408,18 @@ void MotionPreview(FPanelGraph& G,PPin In,PPin Mesh,PPin ClassOK,bool bForceAnim
     auto* Add=G.Array(TEXT("Array_AddUnique"),Attempts,54,87);
     G.Link(Path,Add->FindPinChecked(TEXT("NewItem")));
     auto* Wake=G.Run(Try,Add);
+    if(bForceAnimTick){
+        Wake=PromoteAnimTick(G,Wake,Mesh,Tick->GetReturnValuePin(),HasBPAnim,50,80);
+        // Restore a missing post instance only for a verified main AnimBP
+        // with a restricted update policy. Keep single-node proxies frozen.
+        auto* Resume=G.Sequence(Wake,53,73);
+        auto* Eligible=G.Math(TEXT("BooleanAND"),HasBPAnim,54,72,NoPP);
+        auto* WithTick=G.Branch(Resume->GetThenPinGivenIndex(0),Eligible,55,73);
+        auto* Start=G.Call(UActorComponent::StaticClass(),TEXT("SetComponentTickEnabled"),56,73,Mesh);
+        G.Default(Start,TEXT("bEnabled"),TEXT("true"));
+        G.Run(WithTick->GetThenPin(),Start);
+        Wake=Resume->GetThenPinGivenIndex(1);
+    }
     auto* NeedInit=G.Call(UKismetSystemLibrary::StaticClass(),TEXT("SetBoolPropertyByName"),55,85);
     G.Link(Mesh,NeedInit->FindPinChecked(TEXT("Object")));
     G.Default(NeedInit,TEXT("PropertyName"),TEXT("bNeedInitPostProcessAnimInstance"));

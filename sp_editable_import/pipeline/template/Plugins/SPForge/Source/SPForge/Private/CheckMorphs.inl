@@ -450,6 +450,7 @@ const int32 MorphResult=[&]()->int32{
             NullBudgetPeer->SetLastRenderTime(W->GetTimeSeconds());
             Widget->Tick(FGeometry(),1.f/60.f);
             Update();
+            SP_REQUIRE(NullBudgetPeer->IsComponentTickEnabled(),"verified budgeted peer resumes tick before evaluation");
             NullBudgetPeer->TickAnimation(1.f/60.f,false);
             NullBudgetPeer->RefreshBoneTransforms();
         }

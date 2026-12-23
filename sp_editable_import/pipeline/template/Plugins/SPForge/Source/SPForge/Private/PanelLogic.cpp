@@ -750,8 +750,12 @@ void AddTick(FPanelGraph& G)
     Visual=G.Set(Visual,TEXT("SPMisses"),16,22,nullptr,TEXT("0"));
     auto* Retry=G.Branch(Inc(G,Matches->GetElsePin(),TEXT("SPMisses"),12,26),
         G.Math(TEXT("Less_IntInt"),G.Get(TEXT("SPMisses"),12,27),13,27,nullptr,TEXT("7")),14,26);
-    auto* Pause=G.Set(Visual,TEXT("SPIdle"),17,22,nullptr,TEXT("24"));
-    G.Link(Retry->GetThenPin(),Pause->GetOwningNode()->FindPinChecked(UEdGraphSchema_K2::PN_Execute));
+    // A captured preview needs the full elapsed time. Only an empty
+    // search or a non-animated panel can safely skip whole animation frames.
+    const bool Animated=SPSettings().MorphControls.ContainsByPredicate([](const auto& M){return M.Mode==TEXT("ANIMATED");});
+    auto* Pause=G.Set(Visual,TEXT("SPIdle"),17,22,nullptr,Animated?TEXT("0"):TEXT("24"));
+    if(Animated)G.Set(Retry->GetThenPin(),TEXT("SPIdle"),18,26,nullptr,TEXT("24"));
+    else G.Link(Retry->GetThenPin(),Pause->GetOwningNode()->FindPinChecked(UEdGraphSchema_K2::PN_Execute));
     UK2Node_ExecutionSequence* Detach = G.Sequence(CanSync->GetElsePin(), 10, -4);
     G.Link(Local->GetElsePin(),Detach->GetExecPin());
     G.Link(Retry->GetElsePin(),Detach->GetExecPin());

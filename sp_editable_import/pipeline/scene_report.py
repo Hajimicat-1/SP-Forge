@@ -14,6 +14,8 @@ def report_text(checks, warnings, live, preserved, disguises):
         lines.extend(['', '需要留意的项目', *('• '+v for v in warnings)])
     for package, row in checks.items():
         lines.extend(['',package])
+        for key in row.get('shape_keys',()):
+            lines.append(f"形态键 {key['label']} · {key['mode']} · 静置位移估算误差（最大 {key['max_mm']} mm，平均 {key['mean_mm']} mm）")
         if not row['body']:
             lines.append('独立部件，不作为身体或备用挂件覆盖。')
             continue
@@ -22,7 +24,8 @@ def report_text(checks, warnings, live, preserved, disguises):
             lines.append(f'{label} · {len(values)} 个额外资源')
             lines.extend('  '+x for x in values)
     for package,data in sorted(preserved.items()):
-        lines.append('保留原剧情演员 '+package+' · '+(data.get('follower') or '没有匹配的启动件'))
+        action='形态联动剧情演员 ' if data.get('redirected_for_morphs') else '保留原剧情演员 '
+        lines.append(action+package+' · '+(data.get('follower') or '没有匹配的启动件'))
     for package in sorted(disguises):
         lines.append('跳过异角伪装 '+package)
     lines.extend(['','没有附加资源表示本次未写入该类覆盖，可能是无需修补、未匹配或来源不可用。'])

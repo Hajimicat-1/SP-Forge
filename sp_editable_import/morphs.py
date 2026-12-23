@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections import defaultdict
 
@@ -35,6 +36,7 @@ def _key_delta(obj, key) -> np.ndarray:
     delta = _coords(key) - _coords(rel)
     if key.vertex_group:
         vg = obj.vertex_groups.get(key.vertex_group)
+        require(vg is not None,'形态键遮罩顶点组已丢失 '+key.vertex_group)
         if vg is not None:
             mask = np.zeros(len(delta), dtype=np.float32)
             for v in obj.data.vertices:
@@ -59,7 +61,11 @@ def sync_object_morphs(obj) -> int:
         return removed
 
     ref = keys.reference_key
-    live_names = [kb.name for kb in keys.key_blocks if kb != ref]
+    preview=''
+    if obj.get('sp_origin') and json.loads(obj['sp_origin']).get('profile'):
+        from .states import TESTKEY
+        preview=TESTKEY
+    live_names = [kb.name for kb in keys.key_blocks if kb != ref and kb.name!=preview]
     live_set = set(live_names)
 
     for idx in range(len(items) - 1, -1, -1):
@@ -71,7 +77,7 @@ def sync_object_morphs(obj) -> int:
         if name not in existing:
             row = items.add()
             row.key_name = name
-            row.mode = 'BAKE'
+            # The default is static. Only a user-set BAKE overrides opt-in inheritance.
             row.label = ''
 
     # Keep collection ordered identically to Blender's key_blocks list.
@@ -218,7 +224,8 @@ def collect_object_morph_specs(obj) -> tuple[list[dict], set[str]]:
     keys = obj.data.shape_keys if obj and obj.type == 'MESH' and obj.data else None
     raw_items = list(getattr(obj, 'sp_morphs', ()))
     active_items = [row for row in raw_items if getattr(row, 'mode', 'BAKE') != 'BAKE']
-    explicit_names = {row.key_name for row in raw_items if getattr(row, 'key_name', '')}
+    explicit_names = {row.key_name for row in raw_items if getattr(row, 'key_name', '') and
+                      (row.mode!='BAKE' or not hasattr(row,'is_property_set') or row.is_property_set('mode'))}
 
     if not active_items:
         return [], explicit_names
@@ -340,7 +347,7 @@ def compile_specs(
                 gmode = ''
                 order = 0
                 count = 1
-            cond_tests = resolve_predicate(
+            cond_tests = spec.get('_condition_tests') or resolve_predicate(
                 spec.get('condition_slot', ''),
                 spec.get('condition_control', ''),
                 int(spec.get('condition_choice', -1)),
@@ -348,7 +355,7 @@ def compile_specs(
                 label=label,
                 required=False,
             )
-            follow_tests = resolve_predicate(
+            follow_tests = spec.get('_follow_tests') or resolve_predicate(
                 spec.get('follow_slot', ''),
                 spec.get('follow_control', ''),
                 int(spec.get('follow_choice', -1)),
@@ -356,7 +363,7 @@ def compile_specs(
                 label=label,
                 required=(mode == 'FOLLOW'),
             ) if mode == 'FOLLOW' else []
-            m_name = identifier(spec['source_object'], spec['source_key'])
+            m_name = identifier(plan.get('package') or spec['source_object'], spec['source_key'])
             require(m_name not in used_names, f'形态键标识符冲突：{spec["source_key"]}')
             used_names.add(m_name)
             out.append(dict(
@@ -383,7 +390,7 @@ def compile_specs(
     return compiled_per_plan
 
 
-def compile_job_morphs(plans: list[dict], targets: list) -> None:
+def compile_job_morphs(plans: list[dict], targets: list, *, inherit=False) -> None:
     """Resolve morph specs across all selected Blender targets, including 1->N shared-key inheritance."""
     specs_by_plan: list[list[dict]] = []
     explicit_by_plan: list[set[str]] = []
@@ -398,22 +405,32 @@ def compile_job_morphs(plans: list[dict], targets: list) -> None:
         explicit_by_plan.append(set(explicit or ()))
         slot_mats_by_plan.append(_slot_material_names(obj, plan['slots']))
 
+    # Blender links are resolved only after every selected mesh has compiled
+    # its slots. No display string or transient Blender slot index is a binding.
+    from .morph_graph import resolve_links
+    resolve_links(targets, plans, specs_by_plan)
     # 1 -> N shared shape-key inheritance: if a mesh explicitly configures a FOLLOW or grouped
     # shape key, sibling meshes in the same batch that carry the exact same relative shape key
     # name (without an explicit per-object sp_morphs override) automatically inherit it.
     shared_templates: dict[str, dict] = {}
+    conflicts=set()
     for specs in specs_by_plan:
         for spec in specs:
             if spec['mode'] == 'FOLLOW' or spec.get('group'):
+                if spec['source_key'] in shared_templates:
+                    conflicts.add(spec['source_key'])
                 shared_templates.setdefault(spec['source_key'], spec)
 
-    if shared_templates:
+    if inherit and shared_templates:
         for p_idx, (obj, specs, explicit) in enumerate(zip(targets, specs_by_plan, explicit_by_plan)):
             keys = obj.data.shape_keys if obj and obj.type == 'MESH' and obj.data else None
             if not keys or not keys.use_relative:
                 continue
             ref = keys.reference_key
             configured = {s['source_key'] for s in specs}
+            if json.loads(obj.get('sp_origin','{}')).get('profile'):
+                from .states import TESTKEY
+                configured.add(TESTKEY)
             for kb in keys.key_blocks:
                 if kb == ref or kb.mute or kb.name in configured or kb.name in explicit:
                     continue
@@ -426,6 +443,7 @@ def compile_job_morphs(plans: list[dict], targets: list) -> None:
                 delta_count = int(np.count_nonzero(np.max(np.abs(delta), axis=1) > DELTA_EPS))
                 if delta_count <= 0:
                     continue
+                require(kb.name not in conflicts, '同名形态有多个联动来源，请直接连接形态节点 '+kb.name)
                 inherited = dict(tmpl)
                 inherited['source_object'] = obj.name
                 inherited['vertex_count'] = len(kb.data)
@@ -453,11 +471,15 @@ def prepare_snapshot_morphs(obj, morphs: list[dict]) -> None:
     selected = {row['source_key']: row for row in morphs}
     selected_by_id = {row['name']: row for row in morphs}
 
+    preview = None
+    if json.loads(obj.get('sp_origin','{}')).get('profile'):
+        from states import TESTKEY
+        preview = keys.key_blocks.get(TESTKEY)
     base = _coords(ref)
     deltas: list[tuple[dict, np.ndarray]] = []
     seen_ids: set[str] = set()
     for kb in keys.key_blocks:
-        if kb == ref or kb.mute:
+        if kb == ref or kb.mute or kb == preview:
             continue
         row = selected.get(kb.name) or selected_by_id.get(kb.name)
         if row is None:

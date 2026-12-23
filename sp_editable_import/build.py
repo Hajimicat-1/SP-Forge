@@ -51,7 +51,7 @@ def prepare(obj,mode):
     morph_specs,morph_explicit=collect_object_morph_specs(obj)
     chains=extra.get('physics_chains',[])
     count=meta['bone_count']+sum(len(c['bones']) for c in chains)
-    require(not meta.get('morph_count') or bool(morph_specs),meta['name']+' 含原生形态键，当前导出会丢失表情，请先在形态键面板配置动态形态或将该网格移出本批次')
+    require(not meta.get('morph_count'),meta['name']+' 含游戏原生表情，辅助骨无法保留表情曲线，请移出本批次')
     require(len(mesh.uv_layers)==meta['uv_count'] and meta['uv_count']>0,'UV 层数变化')
     _check_color_attributes(obj,meta['color_count'])
     require(meta['color_count']==1,f"{obj.name} 含 {len(mesh.color_attributes)} 层顶点色 {[a.name for a in mesh.color_attributes]}，当前打包配置要求保留 1 层原始顶点色")
@@ -165,6 +165,12 @@ def share_panels(plans):
         # AUTO variants run snapshot_fbx independently and encode their own SP_MB_* bones,
         # so they must compile their own ABP_CloakHost (reuse_host=False) while sharing WBP_Cloak.
         own_host_key=p['package'] if _is_auto_morph(p) else ''
+        if own_host_key:
+            # Different hosts must not both claim the same instance through
+            # the runtime-duplicate slot fallback. Keep original slots intact.
+            for s in p['slots'][original:]:
+                token=own_host_key+'|'+s['uid']
+                s['slot']='SP_P'+hashlib.sha256(token.encode()).hexdigest()[:22]+'X'
         signature=(re.sub(r'_State[0-9]+_', '_',p['package']),p['skeleton'],p['post'],p['bone_count'],len(p['screens']),original,layout,p['panel_key'],keys,morph_sig,own_host_key,json.dumps(p.get('physics_chains',[]),sort_keys=True))
         groups.setdefault(signature,[]).append(p)
     if not groups:return
@@ -216,7 +222,11 @@ def make_job(ctx):
     require(len({p['root'] for p in plans})==1,'一次只能导出同一个角色目录的网格')
     require(len({p['package'].casefold() for p in plans})==len(plans),'同一网格选中了多个分离件或副本，请先以原网格为活动对象 Ctrl+J 合并分离件，或取消选择重复副本')
     from .morphs import compile_job_morphs
-    compile_job_morphs(plans,targets)
+    compile_job_morphs(plans,targets,inherit=scene.sp_morph_inherit)
+    from .physics import native_bones
+    for plan,obj in zip(plans,targets,strict=True):
+        if plan.get('morphs') and not plan.get('native_bones'):
+            plan.update(native_bones=native_bones(obj),native_count=plan['bone_count'],physics_chains=[])
     if scene.sp_variants!='OFF':
         from .variant_retarget import parse_extra_variant_paths
         from .variants import expand_variants

@@ -492,7 +492,7 @@ bool MakeVisibilitySync(UAnimBlueprint* BP){
     return Good&&Compile(BP)&&BP->GeneratedClass->IsFunctionImplementedInScript(TEXT("BlueprintUpdateAnimation"));
 }
 bool MakeBootstrap(UAnimBlueprint* BP,UClass* WidgetClass,bool Follow=false){
-    const bool HasControls=SPSettings().HasControls();
+    const bool HasControls=SPSettings().Routes[SPSettings().Local].First!=INDEX_NONE;
     const bool Silent=!SPSettings().HasPanel();
     const FName Member(TEXT("SPView"));
     FEdGraphPinType Var;
@@ -625,7 +625,30 @@ bool MakeBootstrap(UAnimBlueprint* BP,UClass* WidgetClass,bool Follow=false){
         Link(HasWakeBody->GetElsePin(),Exec(ClearTimer));
         auto* PostInst=Fn(G,USkeletalMeshComponent::StaticClass(),TEXT("GetPostProcessInstance"),-960,-1160);
         Link(WakeBody,Pin(PostInst,K::PN_Self));
-        UEdGraphPin* PostFlow=HasWakeBody->GetThenPin();
+        // A pooled component can change its mesh while its old timer is queued.
+        auto* WakeAsset=Fn(G,USkeletalMeshComponent::StaticClass(),TEXT("GetSkeletalMeshAsset"),-1200,-900);
+        Link(WakeBody,Pin(WakeAsset,K::PN_Self));
+        auto* WakePath=Fn(G,UKismetSystemLibrary::StaticClass(),TEXT("GetPathName"),-1050,-900);
+        Link(Return(WakeAsset),Pin(WakePath,TEXT("Object")));
+        UEdGraphPin* MatchPath=nullptr;
+        int32 PeerY=-840;
+        for(const auto& Peer:SPSettings().Routes[SPSettings().Local].Peers){
+            auto* Eq=Fn(G,UKismetStringLibrary::StaticClass(),TEXT("EqualEqual_StrStr"),-800,PeerY);
+            Link(Return(WakePath),Pin(Eq,TEXT("A")));
+            S->TrySetDefaultValue(*Pin(Eq,TEXT("B")),Peer+TEXT(".")+FPackageName::GetShortName(Peer));
+            if(MatchPath){
+                auto* Either=Fn(G,UKismetMathLibrary::StaticClass(),TEXT("BooleanOR"),-580,PeerY);
+                Link(MatchPath,Pin(Either,TEXT("A")));Link(Return(Eq),Pin(Either,TEXT("B")));
+                MatchPath=Return(Either);
+            }else MatchPath=Return(Eq);
+            PeerY+=110;
+        }
+        if(!MatchPath)return false;
+        auto* CurrentMesh=Gate(G,HasWakeBody->GetThenPin(),MatchPath,-960,-1300);
+        Link(CurrentMesh->GetElsePin(),Exec(ClearTimer));
+        auto* VisibleNow=Fn(G,USceneComponent::StaticClass(),TEXT("IsVisible"),-910,-780);
+        Link(WakeBody,Pin(VisibleNow,K::PN_Self));
+        UEdGraphPin* PostFlow=Gate(G,CurrentMesh->GetThenPin(),Return(VisibleNow),-900,-1320)->GetThenPin();
         if(PostInst->GetExecPin()){Link(PostFlow,PostInst->GetExecPin());PostFlow=Then(PostInst);}
         auto* HasPostInst=Valid(G,Return(PostInst),-820,-1180);
         auto* NoPostInst=Fn(G,UKismetMathLibrary::StaticClass(),TEXT("Not_PreBool"),-700,-1180);
@@ -666,6 +689,16 @@ bool MakeBootstrap(UAnimBlueprint* BP,UClass* WidgetClass,bool Follow=false){
         GuardFlow=Gate(G,GuardFlow,ReadMember(USkeletalMeshComponent::StaticClass(),TEXT("bPauseAnims"),80,-1140),240,-1300)->GetElsePin();
         GuardFlow=Gate(G,GuardFlow,ReadMember(USkeletalMeshComponent::StaticClass(),TEXT("bNoSkeletonUpdate"),240,-1140),400,-1300)->GetElsePin();
         GuardFlow=Gate(G,GuardFlow,Valid(G,ReadMember(USkinnedMeshComponent::StaticClass(),TEXT("LeaderPoseComponent"),400,-1140),520,-1140),560,-1300)->GetElsePin();
+        // Only refresh a disabled or uninitialized preview. Avoid rewriting
+        // the gameplay component's animation budget on every timer tick.
+        auto* IsOff=Fn(G,USkeletalMeshComponent::StaticClass(),TEXT("GetDisablePostProcessBlueprint"),960,-1160);
+        Link(WakeBody,Pin(IsOff,K::PN_Self));
+        if(IsOff->GetExecPin()){Link(GuardFlow,IsOff->GetExecPin());GuardFlow=Then(IsOff);}
+        auto* NeedWake=Fn(G,UKismetMathLibrary::StaticClass(),TEXT("BooleanOR"),1040,-1160);
+        Link(Return(IsOff),Pin(NeedWake,TEXT("A")));
+        Link(Return(NoPostInst),Pin(NeedWake,TEXT("B")));
+        auto* NeedEnable=Gate(G,GuardFlow,Return(NeedWake),1120,-1300);
+        GuardFlow=NeedEnable->GetThenPin();
         if(HasLocalMotion){
             // Promote to AlwaysTickPoseAndRefreshBones only on BP_CharShow,
             // budgeted (!TickEnabled && HasBPAnim), or restricted tick policies (> AlwaysTickPose).
@@ -704,15 +737,8 @@ bool MakeBootstrap(UAnimBlueprint* BP,UClass* WidgetClass,bool Follow=false){
             S->TrySetDefaultValue(*Pin(SetTickOpt,TEXT("VisibilityBasedAnimTickOption")),TEXT("AlwaysTickPoseAndRefreshBones"));
             GuardFlow=PromoteSeq->GetThenPinGivenIndex(1);
         }
-        auto* IsOff=Fn(G,USkeletalMeshComponent::StaticClass(),TEXT("GetDisablePostProcessBlueprint"),960,-1160);
-        Link(WakeBody,Pin(IsOff,K::PN_Self));
-        if(IsOff->GetExecPin()){Link(GuardFlow,IsOff->GetExecPin());GuardFlow=Then(IsOff);}
-        auto* NeedWake=Fn(G,UKismetMathLibrary::StaticClass(),TEXT("BooleanOR"),1040,-1160);
-        Link(Return(IsOff),Pin(NeedWake,TEXT("A")));
-        Link(Return(NoPostInst),Pin(NeedWake,TEXT("B")));
-        auto* NeedEnable=Gate(G,GuardFlow,Return(NeedWake),1120,-1300);
         auto* NeedInit=Fn(G,UKismetSystemLibrary::StaticClass(),TEXT("SetBoolPropertyByName"),1240,-1300);
-        Link(NeedEnable->GetThenPin(),Exec(NeedInit));Link(WakeBody,Pin(NeedInit,TEXT("Object")));
+        Link(GuardFlow,Exec(NeedInit));Link(WakeBody,Pin(NeedInit,TEXT("Object")));
         S->TrySetDefaultValue(*Pin(NeedInit,TEXT("PropertyName")),TEXT("bNeedInitPostProcessAnimInstance"));
         S->TrySetDefaultValue(*Pin(NeedInit,TEXT("Value")),TEXT("true"));
         auto* EnablePP=Fn(G,USkeletalMeshComponent::StaticClass(),TEXT("SetDisablePostProcessBlueprint"),1420,-1300);

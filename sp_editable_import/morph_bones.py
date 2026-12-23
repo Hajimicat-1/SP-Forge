@@ -20,6 +20,7 @@ exclusively from each bone's own parent preserves:
 from __future__ import annotations
 
 import math
+import hashlib
 from collections import defaultdict
 import numpy as np
 
@@ -125,8 +126,10 @@ def encode_morph_bones(
     steal_ratio: float = STEAL_RATIO,
     max_influences: int = MAX_INFLUENCES,
     cluster_max_k: int = CLUSTER_MAX_K,
+    namespace: str = '',
 ) -> dict:
     """Encode morph vertex deltas into parent-exclusive auxiliary bones (<= 8 influences/vert)."""
+    prefix='SP_MB_' + (hashlib.sha256(namespace.encode()).hexdigest()[:12]+'_' if namespace else '')
     n_verts = len(verts)
     if len(weight_rows) != n_verts:
         raise ValueError('顶点权重数量与网格顶点数不一致')
@@ -261,7 +264,7 @@ def encode_morph_bones(
                     if not hits:
                         continue
 
-                    b_name = f'SP_MB_{mi}_{p_idx}_{axis_tag}'
+                    b_name = f'{prefix}{mi}_{p_idx}_{axis_tag}'
                     if b_name.casefold() in reserved_folded:
                         raise ValueError('辅助形态骨名称与现有骨骼冲突 ' + b_name)
                     reserved_folded.add(b_name.casefold())
@@ -303,7 +306,7 @@ def encode_morph_bones(
                             hits.append((vi, alpha))
                     if not hits:
                         continue
-                    b_name = f'SP_MB_{mi}_{p_idx}_C{k:02d}'
+                    b_name = f'{prefix}{mi}_{p_idx}_C{k:02d}'
                     if b_name.casefold() in reserved_folded:
                         raise ValueError('辅助形态骨名称与现有骨骼冲突 ' + b_name)
                     reserved_folded.add(b_name.casefold())
@@ -324,6 +327,31 @@ def encode_morph_bones(
     updated_weights: list[dict[str, float]] = [dict(r) for r in norm_weights]
     used_aux_bones: set[str] = set()
     clipped_vertices = 0
+    saturated = {}
+    # At eight weights an additional influence cannot be stored. For a
+    # single moving key an exact child can replace its parent at this vertex:
+    # same rest transform and inherited pose, one added local translation.
+    for vi in moved_ids:
+        free = max_influences - len(norm_weights[vi])
+        if overlap_count[vi] <= free:
+            continue
+        if free != 0 or overlap_count[vi] != 1:
+            raise ValueError(f'顶点 {vi} 有 {len(norm_weights[vi])} 个骨权和 {overlap_count[vi]} 个重叠形态，超过 {max_influences} 项限制，请减少重叠或精简该点权重')
+        mi = next(j for j, (_, _, mask) in enumerate(validated_deltas) if mask[vi])
+        parent = assigned_parent[vi]
+        weight = norm_weights[vi][parent]
+        translation = validated_deltas[mi][1][vi] / weight
+        key=(mi, parent, tuple(translation.round(7)))
+        if key not in saturated:
+            name=f'{prefix}{mi}_S{len(saturated)}X'
+            if name.casefold() in reserved_folded:
+                raise ValueError('形态骨重名 '+name)
+            reserved_folded.add(name.casefold())
+            saturated[key]=name
+            bone_records[name]=dict(bone=name,parent=parent,blender_delta=translation,
+                                    component_delta=blender_delta_to_ue_cm(translation))
+            morph_bone_lists[mi].append(name)
+        vert_aux[vi]=[(saturated[key],weight,parent)]
     max_inf_seen = 0
 
     for vi in range(n_verts):
@@ -353,13 +381,7 @@ def encode_morph_bones(
 
         base_other_count = len(row) - (1 if p_bone in row else 0)
         if base_other_count + (1 if p_bone in row else 0) + len(aux_map) > max_influences:
-            clipped_vertices += 1
-            allowed_aux = max(0, max_influences - base_other_count - 1)
-            ordered_aux = sorted(aux_map.items(), key=lambda kv: (-kv[1], kv[0]))
-            kept = dict(ordered_aux[:allowed_aux])
-            returned = math.fsum(v for _, v in ordered_aux[allowed_aux:])
-            aux_map = kept
-            row[p_bone] = row.get(p_bone, 0.0) + returned
+            raise ValueError(f'顶点 {vi} 形态权重超出 {max_influences} 项限制，请减少重叠形态')
 
         for b_name, w in aux_map.items():
             if w > 1.0e-9:
@@ -404,6 +426,9 @@ def encode_morph_bones(
                 if w:
                     recon[idx_local] += w * bone_records[b_name]['blender_delta']
         err_mm = np.linalg.norm(recon - delta[m_ids], axis=1) * 1000.0
+        lost = np.where((np.linalg.norm(recon,axis=1) < 1.e-9) & (err_mm > 0.1))[0]
+        if len(lost):
+            raise ValueError(f'形态键 {m_name} 有 {len(lost)} 个顶点位移量化后消失，首个顶点 {m_ids[lost[0]]}，请减少重叠或调整权重')
         max_mm = float(err_mm.max()) if len(err_mm) else 0.0
         mean_mm = float(err_mm.mean()) if len(err_mm) else 0.0
         overall_max_mm = max(overall_max_mm, max_mm)
@@ -440,14 +465,14 @@ def encode_morph_bones(
         stats=dict(
             total_bones_added=len(added_bones),
             max_influences=max_inf_seen,
-            clipped_vertices=clipped_vertices,
+            clipped_vertices=clipped_vertices, saturated_helpers=len(saturated),
             max_error_mm=round(overall_max_mm, 4),
             mean_error_mm=round(overall_mean_sum / max(overall_moved_total, 1), 4),
         ),
     )
 
 
-def apply_morph_bones_to_snapshot(obj, rig, morphs: list[dict], *, native_bones: set[str] | None = None) -> dict:
+def apply_morph_bones_to_snapshot(obj, rig, morphs: list[dict], *, native_bones: set[str] | None = None, namespace: str = '') -> dict:
     """Inject auxiliary morph bones into an isolated Blender export snapshot and clear shape keys."""
     import bpy
 
@@ -494,7 +519,7 @@ def apply_morph_bones_to_snapshot(obj, rig, morphs: list[dict], *, native_bones:
         ref_co,
         weight_rows,
         morph_deltas,
-        native_bones=native_set,
+        native_bones=native_set, namespace=namespace,
         section_vertex_sets=section_vertex_sets,
         reserved_names=rig_bone_names | {g.name for g in obj.vertex_groups},
     )
