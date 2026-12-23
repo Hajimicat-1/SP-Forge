@@ -2,7 +2,7 @@
 
 Build Silver Palace character mods from Blender. Edit a body, hairstyle or accessory, connect materials to the original game slots, and package the selected meshes for one character. You can add hotkeys and color choices without opening the Unreal Editor interface.
 
-**[Download SP Forge for Blender](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.5.0/sp_editable_import-1.5.0.zip)**  ·  [User guide](USER_GUIDE.md)  ·  [Release notes](https://github.com/Hajimicat-1/SP-Forge/releases/tag/v1.5.0)
+**[Download SP Forge for Blender](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.0/sp_editable_import-1.6.0.zip)**  ·  [User guide](USER_GUIDE.md)  ·  [Release notes](https://github.com/Hajimicat-1/SP-Forge/releases/tag/v1.6.0)
 
 The Blender interface is in **Simplified Chinese**. This guide describes the controls in English by position, icon and menu order.
 
@@ -28,25 +28,27 @@ UE includes the two Epic plugins the build uses. The ZIP contains the source for
 
 See the [control map](USER_GUIDE.md#find-the-controls), [body and hair recipes](USER_GUIDE.md#choose-what-to-package) and [troubleshooting guide](USER_GUIDE.md#troubleshooting).
 
-## Changes in 1.5.0
+## Changes in 1.6.0
 
-- **Accessories** such as Faessy's Hat01 retain the source skeleton, rendering physics, socket parameters and supported region sampling data. The builder keeps accessories out of the standalone hair container.
-- **Team, character showcase and story compatibility** run automatically for body builds. The build folder includes a `compatibility.txt` report listing additional assets and unavailable inputs. Read it before combining mods for the same character.
-- **Search across folders** is off by default. Enable it in build settings to look for matching bodies. Same-directory State variants keep their existing behavior. **Selected meshes only** ignores both automatic search and saved extra target paths.
+- **[Shape keys in the material graph](USER_GUIDE.md#bone-driven-shape-keys)** — Select a custom material or a switch and choose **形态键** in the graph header. Link a relative shape key to a switch, a specific outfit choice or another material’s visibility. Changes to material names or hotkeys keep their node connections. You can keep all parts on one mesh.
+- **Sliders, loops and groups** — Add a saved slider, a repeating animation, a shared control or a sequence. The exporter generates the helper bones and weights. The build report lists estimated rest-pose error. Existing keys default to static baking. Cross-mesh inheritance by name starts off.
+- **Accessories and variants** — Use dynamic keys on standalone accessories, on meshes with physics chains and on compatible State or cross-directory targets. Selected accessories are protected from fallback replacement within the build.
+- **Scene compatibility** — Support more team, story, invitation and showcase components. Review `compatibility.txt` before combining mods. It lists additional overrides and any fallback accessories.
 
-Rebuild older mods to pick up these changes. A successful editor check covers the local build. Test the resulting mod in your game version.
+Restart Blender after updating and rebuild your mod. Preview and package checks run locally. Test the resulting mod in your game version.
 
 ### Contributors
 
-Thanks to [Farewell in a Dream (@Farewell-in-a-Dream)](https://github.com/Farewell-in-a-Dream) for [PR #1](https://github.com/Hajimicat-1/SP-Forge/pull/1), including team visibility, character showcase and plot compatibility, local asset reading, cross-skeleton variants and shared panel controls.
+Thanks to [Farewell in a Dream (@Farewell-in-a-Dream)](https://github.com/Farewell-in-a-Dream) for [PR #2](https://github.com/Hajimicat-1/SP-Forge/pull/2), which introduced bone-driven shape keys, preview recovery and additional scene support, and for [PR #1](https://github.com/Hajimicat-1/SP-Forge/pull/1), which added local asset reading, scene compatibility, cross-skeleton variants and shared controls.
 
 ## Features and scope
 
 - **Materials and outfits** — Assign each custom material to an original material instance. Use a separate connection for visibility. Cycle through parts in socket order, group parts that should appear together, and nest switches.
 - **Motion** — Add bone chains to the body, paint weights on separated pieces, and merge the pieces into the original body before export. Choose a collision material to fit a small set of spheres to the selected surfaces.
 - **Controls** — Link color presets on compatible material instances, add an optional panel background, and page through up to ten controls at a time. A shared panel can control both body and hair.
+- **Shape keys (`SP_MB_*`)** — Drive Blender relative shape keys in-game via parent-exclusive helper bones (`<= 8` influences/vertex, `<= 256` bones/section, `0` native `UMorphTarget` assets). Supports `BAKE` (default static bake), `MANUAL` (in-panel slider), `FOLLOW` (linked to material slot or switch/outfit visibility with optional invert), and `ANIMATED` (ping-pong loop with speed slider & play/pause toggle), plus `SYNC`/`SEQUENCE` groups and conditional visibility gates.
 - **Packaging** — Build meshes with their textures or package selected PNGs on their own. Compatible State variants, same-look cross-directory `Boss/` variants, and optional extra target variants (`sp_extra_variants`, with ancestor-bone weight folding and shared panel controls) can reuse edited geometry. Check the export list to confirm which meshes and color choices are included.
-- **Scene compatibility** — The builder uses available local game data to extend team visibility groups, repair matching showcase overrides and route eligible story actors. Only the generated mod contains the overrides. See [input discovery and scope](USER_GUIDE.md#automatic-game-container-patching-team-charshow-plot).
+- **Scene compatibility** — The builder uses available local game data to extend team and plot-proxy visibility groups (`InstanceCharacterData/` and `PlotProxy/Character/`), repair matching showcase and cutscene/interactable overrides (`BP_CharShow`, `Ultimate`, `GaCha`, `SeqRes`, `InteractableObjectActor`), and route eligible story actors (including null-PP and budgeted-tick recovery). Only the generated mod contains the overrides. See [input discovery and scope](USER_GUIDE.md#automatic-game-container-patching-team-charshow-plot).
 
 SP Forge targets specific skeletal mesh layouts. Distant LODs reuse edited LOD0 geometry. See [limitations](USER_GUIDE.md#limits-and-tested-scope) before starting a large project.
 

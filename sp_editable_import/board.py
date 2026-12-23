@@ -5,7 +5,7 @@ import json, re
 from .delivery import require
 
 MAT='SPForgeMaterial';MI='SPForgeInstance';SW='SPForgeSwitch';TREE='SPForgeNodeTree'
-GROUP='SPForgeMaterialGroup';GROUP_OUT='显隐控制';NODE_TYPES=(MAT,MI,SW,GROUP)
+GROUP='SPForgeMaterialGroup';GROUP_OUT='显隐控制';MORPH='SPForgeMorph';MORPH_OUT='形态联动';NODE_TYPES=(MAT,MI,SW,GROUP,MORPH)
 
 _NUMBERED = re.compile(r'\.[0-9]{3,}\Z')
 
@@ -71,13 +71,14 @@ def adopt_legacy(tree,old,frame):
         if tree==old:t=n
         else:
             t=tree.nodes.new(n.bl_idname);t.width=n.width;t.label=n.label;t.color=n.color;t.hide=n.hide;t.mute=n.mute
-            for k in ('uid','path','locked','missing','material_ref','target_name','base_file','back_file'):
+            for k in ('uid','path','locked','missing','material_ref','target_name','base_file','back_file','morph_key'):
                 if k in n:t[k]=n[k]
             if n.bl_idname in (SW,MI,GROUP):t.caption=n.caption
             if n.bl_idname in (SW,MI):
                 t.modifier=n.modifier;t.hotkey=n.hotkey
                 if n.bl_idname==MI:
                     for c in n.colors:t.colors.add().filename=c.filename
+            if n.outputs.get(MORPH_OUT):morph_port(t)
             while len(t.inputs)<len(n.inputs):
                 if t.bl_idname in (SW,GROUP):new_control_input(t)
                 else:t.inputs.new('NodeSocketShader','材质分配')
@@ -115,6 +116,10 @@ def attach(obj,meta):
 def connect(source,target):
     require(source.id_data==target.id_data,'两个节点不在同一张角色蓝图内')
     a=source.get('scope');b=target.get('scope')
+    # Explicit morph links may refer to another selected part of this board.
+    if target.bl_idname==MORPH:
+        require(a and b,'形态连线缺少网格分区')
+        return
     if a and b:require(a==b,'禁止跨部件连接 '+source.get('mesh','')+' → '+target.get('mesh',''))
     for node,scope in ((target,a),(source,b)):
         if scope and node.bl_idname in (SW,GROUP) and not node.get('scope'):
@@ -122,7 +127,22 @@ def connect(source,target):
             if frame:
                 pos=node.location_absolute.copy();mark(node,frame);node.location_absolute=pos
 
+def morph_port(node):
+    if node.bl_idname not in (MAT,SW) or node.get('locked'):
+        return None
+    pin=node.outputs.get(MORPH_OUT)
+    if not pin:
+        pin=node.outputs.new('NodeSocketFloat',MORPH_OUT)
+        pin.hide_value=True
+        pin.link_limit=4095
+    return pin
+
+
 def output_for(node,target):
+    if target.bl_idname==MORPH:
+        pin=morph_port(node)
+        require(pin,'请从自定义材质或开关的形态联动插口连线')
+        return pin
     if node.bl_idname==MAT and target.bl_idname in (SW,GROUP):
         return node.outputs[1]
     return node.outputs[0]
@@ -149,6 +169,7 @@ def create_routes(node):
         new_control_input(node)
     new_control_output(node)
     node['sp_dual_routes']=1
+    if node.bl_idname==SW:morph_port(node)
 
 
 def upgrade_routes(tree):
@@ -211,6 +232,10 @@ def upgrade_routes(tree):
 
 def validate_route(source,pin,target,socket=None):
     a,b=source.bl_idname,target.bl_idname
+    if b==MORPH:
+        require(a in (MAT,SW) and not source.get('locked') and pin.name==MORPH_OUT,
+                '形态键只接受自定义材质或开关的形态联动输出')
+        return
     if a==MAT and pin==source.outputs[0]:
         require(b==MI,'绿色材质分配只接原材质实例。开关或组请用紫色显隐控制')
         native=socket is not None and socket.name.startswith('原槽 ')
@@ -320,6 +345,7 @@ def arrange(tree):
             column=level[n];top=ys.get(column,260)
             n.parent=f;n.location=(-460+330*column,top)
             step=instance_step(n) if n.bl_idname==MI else (190+24*len(n.inputs) if n.bl_idname in (SW,GROUP) else 146)
+            if n.bl_idname==MORPH:step=370
             ys[column]=top-max(step,n.dimensions.y+30)
         depth=max(depth,450-min(ys.values(),default=260))
 

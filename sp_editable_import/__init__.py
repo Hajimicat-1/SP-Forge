@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""SP Forge 1.5.0, Blender 5.0 extension."""
+"""SP Forge 1.6.0, Blender 5.0 extension."""
 from pathlib import Path
 import bpy,json,re
 from bpy.props import StringProperty,BoolProperty,EnumProperty,CollectionProperty
-from . import bridge,graph,build,delivery,physics_ui
+from . import bridge,graph,build,delivery,physics_ui,morph_ui
 from .states import draw_state,SP_OT_view
 
 class SPFile(bpy.types.PropertyGroup):
@@ -196,6 +196,8 @@ PROPS=dict(sp_folder=StringProperty(subtype='DIR_PATH'),sp_files=CollectionPrope
     sp_batch=BoolProperty(name='同时打包其他选中网格',default=False),sp_show_slots=BoolProperty(),sp_last=StringProperty(),sp_keep=BoolProperty(name='保留中间 FBX'),
     sp_check=BoolProperty(name='在 UE 中测试面板',default=True),sp_output=StringProperty(name='输出目录',subtype='DIR_PATH'),
     sp_engine=StringProperty(name='UE 5.4',subtype='DIR_PATH',default=build.default_engine()),sp_python=StringProperty(name='Python',subtype='FILE_PATH',default=build.default_python()),
+    sp_morph_inherit=BoolProperty(name='跨网格继承同名形态',default=False,
+        description='仅批量打包时，未单独配置的同名形态可继承跟随或分组规则。材质节点连线优先'),
     sp_search_cross_directory=BoolProperty(name='自动搜索跨目录变体',default=False,
         description='在角色目录和对应 Boss 目录搜索同款身体网格，不影响同目录 State。仅导出指定网格时忽略'),
     sp_extra_variants=StringProperty(name='额外变体网格',default='',description='可选额外目标 .uemodel 路径（分号或换行分隔），用于跨目录或异骨架变体自动折叠与共面板'),
@@ -207,10 +209,12 @@ def register():
     for cls in CLASSES:bpy.utils.register_class(cls)
     for k,v in PROPS.items():setattr(bpy.types.Scene,k,v)
     physics_ui.register()
+    morph_ui.register()
     bpy.types.TOPBAR_MT_file_import.append(menu);bpy.types.NODE_HT_header.append(graph.header);bpy.types.NODE_MT_add.append(graph.menu)
     if not bpy.app.background:bpy.app.timers.register(graph.refresh,first_interval=.75,persistent=True)
 
 def unregister():
+    morph_ui.unregister()
     physics_ui.unregister()
     for f in (graph.refresh,build.redraw):
         if bpy.app.timers.is_registered(f):bpy.app.timers.unregister(f)

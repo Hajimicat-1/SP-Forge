@@ -19,7 +19,9 @@ def append_chains(export, native_start, names, plan, lod):
     n=len(rows)
     check(len(poses)==80*n and len(lookup)==n and 0<n<65536,'骨架序列长度错误')
     original=[names[i]+('_'+str(num-1) if num else '') for i,num,_ in rows]
-    order=[x[0] for x in plan['native_bones']]+[s for c in plan['physics_chains'] for s in c['bones']]
+    helpers=[b['bone'] for m in plan.get('morphs',()) for b in m.get('bones',())]
+    check(len(helpers)==plan.get('morph_bone_count',0),'辅助形态骨清单不完整')
+    order=[x[0] for x in plan['native_bones']]+[s for c in plan.get('physics_chains',()) for s in c['bones']]+helpers
     check(len(order)==len(set(order))==n and set(order)==set(original),'FBX 改变了原骨或新增骨的名称，请检查重名和特殊字符')
     check(all(0<=i<n and rows[i][:2]==(name,num) for name,num,i in lookup)
           and len(set(i for _,_,i in lookup))==n,'骨骼名字映射无效')

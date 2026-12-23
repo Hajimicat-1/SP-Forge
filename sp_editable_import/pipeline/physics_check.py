@@ -51,6 +51,10 @@ def _planned_bones(plan):
         for bone in bones:
             add_bone(bone, parent)
             parent = bone
+    for morph in plan.get('morphs',()):
+        for helper in morph.get('bones',()):
+            check(helper['parent'] in native_names,'形态辅助骨必须挂在原骨架上')
+            add_bone(helper['bone'],helper['parent'])
     return parents, result
 
 
@@ -191,7 +195,7 @@ def verify_physics_mesh(blob, plan, info):
         if plan.get('native_count') is not None:
             check(bone_names==list(expected),'原骨编号或新增链顺序改变')
         added = sum(len(chain['bones']) for chain in chains)
-        result = dict(native_bones=len(expected) - added, added_bones=added,
+        result = dict(native_bones=len(expected) - added - plan.get('morph_bone_count',0), added_bones=added,
                       bones=len(bone_names), chains=[])
         if not chains:
             return result

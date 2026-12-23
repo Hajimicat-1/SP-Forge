@@ -1,17 +1,17 @@
-# SP Forge 1.5.0 user guide for Windows
+# SP Forge 1.6.0 user guide for Windows
 
 **Game compatibility** — Direct loading from `~mods` failed in a reported test on game version 1.0.0.31. SP Forge builds and checks packages offline. It does not provide a game loader. The new scene compatibility behavior has been checked in the editor. In-game behavior needs separate verification.
 
 SP Forge lets you edit a Silver Palace character in Blender and start a local Unreal Engine build from the same sidebar. The interface is in Simplified Chinese. The control names below are English descriptions. Use the icons, colors and menu positions to find them.
 
-[Setup](#install-and-configure) · [Control map](#find-the-controls) · [Import](#prepare-your-source-files) · [Materials](#assign-materials-and-control-visibility) · [Outfits](#switch-between-outfits) · [Linked colors](#link-colors-within-one-mesh) · [Physics](#add-a-physics-chain) · [Collision](#fit-collision-spheres-to-a-material) · [Hair and body](#choose-what-to-package) · [PNG only](#package-selected-pngs) · [Previews](#team-previews-and-physics) · [Build](#build-and-check-the-result) · [Troubleshooting](#troubleshooting)
+[Setup](#install-and-configure) · [Control map](#find-the-controls) · [Import](#prepare-your-source-files) · [Materials](#assign-materials-and-control-visibility) · [Outfits](#switch-between-outfits) · [Linked colors](#link-colors-within-one-mesh) · [Shape keys](#bone-driven-shape-keys) · [Physics](#add-a-physics-chain) · [Collision](#fit-collision-spheres-to-a-material) · [Hair and body](#choose-what-to-package) · [PNG only](#package-selected-pngs) · [Previews](#team-previews-and-physics) · [Build](#build-and-check-the-result) · [Troubleshooting](#troubleshooting)
 
 ## Install and configure
 
 ### For editing
 
 1. Use **Windows x64** and **Blender 5.0**. Testing used Blender 5.0.1.
-2. Download [`sp_editable_import-1.5.0.zip`](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.5.0/sp_editable_import-1.5.0.zip) from the release assets. Leave it zipped. Restart Blender after updating an existing installation.
+2. Download [`sp_editable_import-1.6.0.zip`](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.0/sp_editable_import-1.6.0.zip) from the release assets. Leave it zipped. Restart Blender after updating an existing installation.
 3. In Blender, open **Edit → Preferences → Get Extensions**. Open the menu at the upper right, choose **Install from Disk**, and select the ZIP. Enable **SP Forge - Silver Palace** if needed.
 4. Move the pointer over the 3D Viewport and press **N**. Open the sidebar tab beginning with **SP**. The top panel heading includes **SP Forge**.
 
@@ -72,6 +72,7 @@ SP Forge
   Status and output folder
 
 Physics chains      Add bones, paint weights and set up collision
+Shape keys          Configure bone-driven morphs (BAKE / MANUAL / FOLLOW / ANIMATED)
 Build settings      Panel artwork, output and tool paths
 ```
 
@@ -177,6 +178,41 @@ Give two or more green material instances **on the same mesh** the same complete
 Pressing `Alt+1` once selects blue trim and navy cloth together. Press again for gold trim and red cloth. The third press restores each original, including separate back-face textures where present. Each palette must have **the same number of choices, counting the original**. A three-choice list paired with four choices stops the build. The check names the combination, the conflicting instances and their counts. A color-only mesh also supports this feature.
 
 A body and a hair mesh may share the same panel in a joint package. Their color controls must have different shortcuts even when the lists have equal lengths. The same restriction applies to any two independent meshes. Use one panel key for the character and reserve a unique shortcut for each switch. To toggle several parts together, connect their group to one switch input.
+
+## Bone-driven shape keys
+
+You can keep a whole outfit on one mesh. Make relative shape keys in Blender as usual. A key controls the vertices you edited, including any vertex group mask. A material link determines **when** the key runs. It does not restrict the key to the faces of that material.
+
+### Follow a material or switch
+
+1. Create a relative key on the imported mesh. For example, sculpt an undershirt to fit beneath a jacket. Keep Basis as the rest shape.
+2. In the SP part graph, assign the jacket material to its original material instance and wire its visibility to a switch or an outfit group.
+3. Select that custom material node, open **形态键** in the graph header and choose the key. SP Forge adds a shape key node and connects **形态联动** to **跟随显隐**. The green material link and the purple visibility link stay in place.
+4. Use **反向跟随** to reverse the effect. To require another part to be visible as well, connect that part or switch to **生效条件**. Multiple conditions must all match.
+5. Run the export check and build the mod. Inspect **查看场景兼容清单** for the estimated rest-pose error of each key. Check the deformation in motion in your game.
+
+A link from a material follows its actual outfit branch, including parent switches. A link from a switch follows the specified choice, starting at 0 for the first choice. Graph links take precedence over the text fields in the sidebar. A renamed material or a new shortcut keeps its graph link. If you rename or delete a Blender shape key, synchronize the list and replace the affected node.
+
+### Sliders, loops and linked parts
+
+Open **形态键（骨骼驱动）** and click **同步相对形态键**. Use **添加或定位形态键节点** to work in the graph, or set the mode in the sidebar.
+
+| Mode | Behavior |
+| --- | --- |
+| 静态烘焙 · BAKE | The current shape is baked into the mesh. This is the default. |
+| 手动滑块 · MANUAL | A saved slider controls the key from 0 to 1. |
+| 随部件联动 · FOLLOW | A switch or outfit choice drives the value to 0 or 1. |
+| 循环动画 · ANIMATED | The key moves back and forth. The panel provides playback and speed controls. |
+
+For one slider or loop driving several keys, enter the same group name. Use SYNC to move together or SEQUENCE for consecutive segments numbered from 0. Use different group names for independent controls.
+
+To drive a hat from a body switch, create the shape node on the hat and connect the body material or switch to it in the same character graph. Select both meshes for the batch. The optional **跨网格继承同名形态** setting starts off. When enabled, unconfigured keys can inherit a same-name FOLLOW or group rule. An explicit BAKE selection or an individual configuration takes precedence. Use explicit links when more than one mesh could supply the same rule.
+
+### Deformation limits
+
+The exporter approximates the shape with helper bones in the temporary export copy. You do not need to create these bones or paint their weights yourself. The animation host drives them while the original skeleton stays external. The exporter preserves original bone order, supports up to eight influences per vertex and requires fewer than 256 weighted bones per section. A vertex already using eight weights can use a dedicated child for one moving key. If the remaining budget cannot represent overlapping keys, reduce overlap or simplify weights before rebuilding.
+
+The report estimates displacement error at rest after weight quantization. Blended joints can differ in motion. The generated mesh has no native UE MorphTargets. Meshes with original facial expressions remain protected from export. AUTO State mapping requires a unique match for each edited island. If one cannot be found, use **统一使用当前造型** when you want both bodies to share geometry, or edit the State separately.
 
 ## Add a physics chain
 
@@ -304,9 +340,9 @@ The worker looks for an existing game installation through `SP_GAME_DIR` or the 
 
 Open **查看场景兼容清单** in the build status area to see `compatibility.txt`. Check the entries for missing inputs, skipped actors, companion meshes and any extra packages. When the game source is unavailable, the worker uses available local inputs and reports the coverage gap. Check for overlapping package paths before installing multiple mods.
 
-- **Team screen visibility (`CDA_PawnAvatar_*`)** — Registers resident added slots and default-visible switchable slots into the character's `MainBody` visibility groups so parts remain visible on team screens without any external loader module.
-- **Character showcase (`CharShow`)** — Clears conflicting `OverrideMaterials` slots on `CharShow_<Hero>_Role.umap` (only when a non-placeholder slot conflicts with the level override; otherwise no `.umap` is emitted) and clears `bDisablePostProcessBlueprint` on the target body component inside `BP_*_CharShow`.
-- **Plot actors and co-skeleton followers (`PDA_*`)** — Routes same-character plot actors with explicit post-processing to `ABP_CloakHost`, filters foreign disguise actors, and preserves card/dealer actors while embedding `ABP_SPFollowEntry` into an eligible co-skeleton accessory (verified with `SPCheck -FollowTest`).
+- **Team and plot-proxy visibility (`CDA_PawnAvatar_*`)** — Scans both `InstanceCharacterData/` and `PlotProxy/Character/` to register resident added slots and default-visible switchable slots into the character's `MainBody` visibility groups so parts remain visible on team and office/plot screens without any external loader module.
+- **Character showcase and cutscenes (`CharShow`, `Ultimate`, `GaCha`, `SeqRes`, `InteractableObjectActor`)** — Clears conflicting `OverrideMaterials` slots on `CharShow_<Hero>_Role.umap` (only when a non-placeholder slot conflicts with the level override; otherwise no `.umap` is emitted) and clears `bDisablePostProcessBlueprint` on target body components across showcase, ultimate, gacha, sequence, and interactable Blueprints/levels.
+- **Plot actors and preview recovery** — Checks the actor's actual leader and post-process binding before routing it. A target without its own native post-process retains the actor's route. An eligible unselected accessory can provide a fallback entry when the body cannot start its panel. The report lists the resulting overrides. Include your edited accessories in the same batch to keep them out of fallback selection. Separate mods targeting the same paths can still conflict.
 
 Test several trips between gameplay, team preview and character view. Check that colors, physics and visibility survive re-entry. A preview in a separate world with no active controller still needs an entry point.
 
@@ -335,7 +371,7 @@ For a specific target, enter one or more paths to compatible Hero, Boss or NPC b
 
 ## Limits and tested scope
 
-- Testing used Blender 5.0.1, UE 5.4.4 and CPython 3.14 x64. The 1.5.0 checks included an accessory-only build, batch packaging, team previews and a physics-only build. Earlier game feedback applies to earlier builds.
+- Testing used Blender 5.0.1, UE 5.4.4 and CPython 3.14 x64. The 1.6.0 checks included material links, standalone accessories, mixed physics and shape keys, preview recovery, State mapping and a synthetic cross-directory target. Earlier game feedback applies to earlier builds.
 - Real hair testing used Ashley. Synthetic two-LOD tests covered hair without special effects, empty or missing dynamic parameters and repeated materials. Unsupported structures such as weighted whole-mesh sampling, bone-filtered regions, ambiguous derived slots, cloth or native morph targets may stop export. The body export path does not reconstruct area-weighted sampling regions.
 - Distant levels reuse the edited LOD0 geometry at the recorded screen-size thresholds. Complex meshes may cost more to render at a distance.
 - Container checks and editor tests do not establish in-game compatibility. Appearance, physics and controls still need testing in the intended game version.

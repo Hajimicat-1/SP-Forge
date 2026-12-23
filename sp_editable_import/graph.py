@@ -269,10 +269,10 @@ def add_link(tree,source,target):
     board.validate_route(source,pin,target)
     board.connect(source,target)
     if any(link.to_node==target for link in pin.links):return
-    require(not pin.is_linked,'该插口已有连接，请先断开旧线 '+(source.label or source.name))
-    spare=ensure_inputs(target)
+    require(target.bl_idname==board.MORPH or not pin.is_linked,'该插口已有连接，请先断开旧线 '+(source.label or source.name))
+    spare=target.inputs[0] if target.bl_idname==board.MORPH else ensure_inputs(target)
     tree.links.new(pin,spare)
-    ensure_inputs(target)
+    if target.bl_idname!=board.MORPH:ensure_inputs(target)
 
 def materials(obj,meta):
     base={x['id']:x for x in meta['slots']};result={};seen=set()
@@ -362,6 +362,7 @@ def sync(obj):
         n=nodes[uid]
         if n.label!=title:n.label=title
         if n.get('locked')!=locked:n['locked']=locked
+        if not locked:board.morph_port(n)
         if group_socket(n).enabled==locked:group_socket(n).enabled=not locked
         if n.get('missing')!=(not m):n['missing']=not m
         if not locked and n.get('material_ref')!=m:n['material_ref']=m
@@ -396,6 +397,7 @@ def sync(obj):
             for pin in n.inputs:
                 if not pin.name.startswith('原槽 ') and pin.name!='材质分配':pin.name='材质分配'
         if n.bl_idname in (MI,SW,GROUP):ensure_inputs(n)
+        if n.bl_idname==SW:board.morph_port(n)
     return tree,actual,nodes,instances
 
 def compile_slots(obj,meta):
@@ -598,6 +600,7 @@ def header(self,ctx):
     if space.tree_type!=TREE:return
     row=self.layout.row(align=True);row.menu('SPFORGE_MT_regions',text='定位',icon='VIEWZOOM');row.operator('spforge.layout',icon='NODETREE')
     row.operator('spforge.add_material_group',icon='NODETREE');row.operator('spforge.add_switch',icon='ADD')
+    row.menu('SPFORGE_MT_shape_keys',text='形态键',icon='SHAPEKEY_DATA')
     if space.edit_tree:
         draw_key(row,space.edit_tree,'panel_mod','panel_key','面板')
         if space.edit_tree.get('wire_notice'):row.label(text=space.edit_tree['wire_notice'],icon='ERROR')
@@ -610,6 +613,7 @@ def menu(self,ctx):
     if ctx.space_data.tree_type==TREE:
         self.layout.operator('spforge.add_material_group',icon='NODETREE')
         self.layout.operator('spforge.add_switch',icon='ADD')
+        self.layout.menu('SPFORGE_MT_shape_keys',text='形态键',icon='SHAPEKEY_DATA')
 
 def refresh():
     watched=set()
