@@ -64,6 +64,76 @@ class SceneTests(unittest.TestCase):
                     self.assertEqual(list(avatar.matching_avatars(plan, store, self.fail)),
                                      [(prefix + 'Test', b'local'), (prefix + 'Rider', expected)])
 
+    def test_invitation_masks_follow_nested_choices_and_keep_unmanaged_sections(self):
+        slots = [dict(slot=x) for x in ('Skin', 'Base', 'New', 'Old', 'A', 'B', 'Resident', 'Extra')]
+        slots[1]['placeholder'] = True
+        slots[6]['visibility_source_index'] = 0
+        plan = dict(slots=slots, native_slots=2, controls=[
+            dict(choices=[dict(slots=[2, 4, 5]), dict(slots=[3]), dict(slots=[])]),
+            dict(choices=[dict(slots=[4]), dict(slots=[5])], default=1),
+            dict(kind='texture', slots=[7], default=False),
+        ])
+        groups = avatar.proxy_visibility_groups(plan)
+        self.assertEqual(groups['All'], [s['slot'] for s in slots])
+        self.assertEqual(groups['Normal'], ['Skin', 'Base', 'New', 'B', 'Resident', 'Extra'])
+        self.assertEqual(avatar.avatar_visibility_bindings(plan),
+                         [('Skin', 'Resident'), ('*', 'New'), ('*', 'B')])
+        plan['controls'][0]['default'] = 2
+        self.assertEqual(avatar.proxy_visibility_groups(plan)['Normal'], ['Skin', 'Base', 'Resident', 'Extra'])
+
+    def test_no_new_proxy_for_static_palette_or_ordinary_visible_toggle(self):
+        slots = [dict(slot='Base'), dict(slot='Trim')]
+        for controls in ([], [dict(kind='texture', slots=[1])], [dict(slots=[1])]):
+            self.assertIsNone(avatar.proxy_visibility_groups(dict(slots=slots, original_slots=1, controls=controls)))
+
+    def test_invitation_can_start_with_every_extra_hidden(self):
+        plan = dict(slots=[dict(slot='Skin'), dict(slot='Alt')], original_slots=1,
+                    controls=[dict(slots=[1], default=False)])
+        self.assertFalse(avatar.avatar_visibility_bindings(plan))
+        self.assertEqual(avatar.proxy_visibility_groups(plan), {'Normal': ['Skin'], 'All': ['Skin', 'Alt']})
+        plan['slots'][1]['slot'] = 'skin'
+        self.assertIsNone(avatar.proxy_visibility_groups(plan))
+
+    def test_empty_proxy_requires_matching_leader_and_an_explicit_mask(self):
+        parsed = ('/Game/Proxy', '/Game/Body', [], (), [], 0, b'', {}, None, None, {}, {})
+        with patch.object(avatar, '_read', return_value=parsed):
+            self.assertIsNone(avatar.patch(b'raw', '/Game/Other', [], proxy_groups={'Normal': ['Skin']}))
+            self.assertIsNone(avatar.patch(b'raw', '/Game/Body', [('*', 'Trim')]))
+
+    def test_only_unconfigured_presentation_proxies_accept_new_groups(self):
+        # Provide a synthetic one-import package to exercise the real leader,
+        # actor-type and field checks without distributing native game assets.
+        package = avatar.PLOT_PROXY_ROOT + 'Test/CDA_PawnAvatar_Test'
+        names = [package, 'PVT_Presentation']
+        data = struct.pack('<II', 1, 0) + bytes(4)
+        raw = struct.pack('<QQ', 123, 2 << 62) + data + bytes.fromhex('c1832a9e')
+        header = [0, 16, 0, 0, 0, 0, 0, 8, 16, 0, 0, 0, 16]
+        def tagged(typ):
+            return (0, 0, 8, ['StructProperty', typ, '/Script/SPGameFramework'], 0, b'')
+        fields = dict(PawnAvatarTypeID=tagged('SP_PawnAvatarTypeID'),
+                      CharacterDefaultMeshConfig=tagged('CharacterDefaultMeshConfig'),
+                      MIEffectAsset=(), LinkedLayerPreset=())
+        nested = dict(ID=(0, 0, 8, ['NameProperty'], 0, data[:8]),
+                      LeaderMeshAsset=(0, 0, 4, ['ObjectProperty'], 0, struct.pack('<i', -1)))
+        def require(ok, message):
+            if not ok:
+                raise ValueError(message)
+        with patch.multiple(avatar, U=struct.unpack_from, check=require,
+                            getbody=lambda blob: (header, names, [('CDA_PawnAvatar_Test', 0, len(data))], data, 0),
+                            objecthash=lambda s: 123, _parse_name_batch=lambda blob: (['/Game/Body'], 0),
+                            tags=lambda *args: (fields, 8), _fieldset=lambda *args: (nested, 8)):
+            self.assertIsNone(avatar._read(raw)[8])
+            names[0] = avatar.ROOT + 'Test/CDA_PawnAvatar_Test'
+            with self.assertRaises(avatar.NoMaterialGroups):
+                avatar._read(raw)
+            names[:] = [package, 'PVT_Other']
+            with self.assertRaises(avatar.NoMaterialGroups):
+                avatar._read(raw)
+            names[1] = 'PVT_Presentation'
+            fields['PawnPartVisibilityGroupList'] = ()
+            with self.assertRaises(avatar.NoMaterialGroups):
+                avatar._read(raw)
+
     def test_scans_plot_proxy_character_avatars_and_deduplicates(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan = dict(package='/Game/Body', root=str(tmp), character='Test')

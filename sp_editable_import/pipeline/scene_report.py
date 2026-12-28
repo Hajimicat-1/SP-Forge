@@ -19,6 +19,8 @@ def report_text(checks, warnings, live, preserved, disguises):
         if not row['body']:
             lines.append('独立部件，不作为身体或备用挂件覆盖。')
             continue
+        for proxy in row.get('invitation', ()):
+            lines.append('已补齐邀约代理的默认显隐分组 · '+proxy.rsplit('/', 1)[-1])
         for kind,label in [('team','编队显隐'),('display','角色展示'),('plot','剧情演员'),('followers','共骨架启动件')]:
             values=row[kind]
             lines.append(f'{label} · {len(values)} 个额外资源')

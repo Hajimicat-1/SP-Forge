@@ -393,6 +393,24 @@ void MotionPreview(FPanelGraph& G,PPin In,PPin Mesh,PPin ClassOK,bool bForceAnim
     G.Link(Path,Seen->FindPinChecked(TEXT("ItemToFind")));
     // Never tick or reparent a follower. A native setter can re-initialize an existing instance.
     auto* BaseOk=G.Branch(In,ClassOK,45,87)->GetThenPin();
+    // The material-only controller does not need to rebuild a live main
+    // animation graph. Keep all native animation layers intact on plot actors.
+    if(!bForceAnimTick){
+        auto* Owner=G.Call(UActorComponent::StaticClass(),TEXT("GetOwner"),42,106,Mesh)->GetReturnValuePin();
+        auto Named=[&](PPin Object,const TCHAR* Key,int Row){
+            auto* Type=G.Call(UGameplayStatics::StaticClass(),TEXT("GetObjectClass"),42,Row);
+            G.Link(Object,Type->FindPinChecked(TEXT("Object")));
+            auto* Label=G.Call(UKismetSystemLibrary::StaticClass(),TEXT("GetClassDisplayName"),43,Row);
+            G.Link(Type->GetReturnValuePin(),Label->FindPinChecked(TEXT("Class")));
+            auto* Eq=G.Call(UKismetStringLibrary::StaticClass(),TEXT("EqualEqual_StrStr"),44,Row);
+            G.Link(Label->GetReturnValuePin(),Eq->FindPinChecked(TEXT("A")));
+            G.Default(Eq,TEXT("B"),Key);
+            return Eq->GetReturnValuePin();
+        };
+        auto* Scene=Named(Owner,TEXT("SceneNPCActor"),106);
+        auto* Plot=Named(MainAnim->GetReturnValuePin(),TEXT("ABP_PlotActor_Simple_C"),107);
+        BaseOk=G.Branch(BaseOk,G.Math(TEXT("BooleanOR"),Scene,46,106,Plot),47,106)->GetElsePin();
+    }
     BaseOk=G.Branch(BaseOk,TickOrAnim,46,87)->GetThenPin();
     BaseOk=G.Branch(BaseOk,Paused,47,87)->GetElsePin();
     BaseOk=G.Branch(BaseOk,NoUpdate,48,87)->GetElsePin();

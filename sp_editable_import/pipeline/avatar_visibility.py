@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Preserve native PawnAvatar assets, extending only matching MainBody display groups."""
+"""Extend matching MainBody groups and seed missing invitation defaults."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -65,7 +65,20 @@ def _read(raw):
     mesh = deps[idx]
     check(U('<Q', raw, h[6] + cls * 8)[0] == objecthash(mesh.rsplit('/', 1)[-1]), '主网格对象不匹配')
     if 'PawnPartMaterialVisibilityGroupConfig' not in fields:
-        raise NoMaterialGroups('此配置没有材质显隐分组')
+        # A normal pawn or a partially defined visibility system must never be
+        # converted to a presentation proxy. Accept only the known empty layout.
+        kind = fields.get('PawnAvatarTypeID')
+        if (package.startswith(PLOT_PROXY_ROOT)
+                and tuple(fields) == ('PawnAvatarTypeID', 'CharacterDefaultMeshConfig',
+                                     'MIEffectAsset', 'LinkedLayerPreset')
+                and kind[3] == ['StructProperty', 'SP_PawnAvatarTypeID', '/Script/SPGameFramework']
+                and leader[3] == ['StructProperty', 'CharacterDefaultMeshConfig', '/Script/SPGameFramework']):
+            props, stop = nested(kind[1])
+            value = props.get('ID')
+            if (stop == kind[1] + kind[2] and value and value[2:5] == (8, ['NameProperty'], 0)
+                    and read_name(value[1]) == 'PVT_Presentation'):
+                return package, mesh, deps, h, names, name_end, data, fields, None, None, {}, {}
+        raise NoMaterialGroups('此配置没有可扩展的材质显隐分组')
     root = fields['PawnPartMaterialVisibilityGroupConfig']
     check(
         root[3][:4] == ['MapProperty', 'NameProperty', 'StructProperty', 'MaterialVisibilityGroupConfig']
@@ -107,10 +120,87 @@ def _read(raw):
     return package, mesh, deps, h, names, name_end, data, fields, root, main, arrays, parts
 
 
-def patch(raw, mesh, bindings):
+def _proxy_fields(names, groups):
+    """Serialize the native MainBody catalog, selectable sets and default FName."""
+    framework = '/Script/SPGameFramework'
+    indices = {name: i for i, name in enumerate(names)}
+
+    def name(key):
+        if key not in indices:
+            indices[key] = len(names)
+            names.append(key)
+        return u(indices[key]) + u(0)
+
+    def tag(key, types, data, arity=None):
+        if arity is None:
+            arity = [1] * (len(types) - 1) + [0]
+        field = name(key)
+        desc = b''.join(name(t) + u(n) for t, n in zip(types, arity, strict=True))
+        return field + desc + u(len(data)) + bytes(1) + data
+
+    def scalar(key, value):
+        return tag(key, ['NameProperty'], name(value))
+
+    def array(key, values):
+        return tag(key, ['ArrayProperty', 'NameProperty'], u(len(values)) + b''.join(map(name, values)))
+
+    def rows(key, cls, items, script=framework):
+        return tag(key, ['ArrayProperty', 'StructProperty', cls, script],
+                   u(len(items)) + b''.join(row + name('None') for row in items))
+
+    catalog = rows('MaterialGroupMap', 'MaterialVisibilityGroupNode', [
+        scalar('GroupName', group) + array('MaterialSlotNameArray', slots)
+        for group, slots in groups.items()
+    ], '/Script/SPGameDataDefinition')
+    body = tag('PawnPartMaterialVisibilityGroupConfig',
+               ['MapProperty', 'NameProperty', 'StructProperty', 'MaterialVisibilityGroupConfig', framework],
+               u(0) + u(1) + name('MainBody') + catalog + name('None'), [2, 0, 1, 1, 0])
+    sets = rows('PawnPartVisibilityGroupList', 'PawnPartVisibilityGroup', [
+        scalar('GroupName', group) + rows('GroupNodes', 'PawnPartVisibilityGroupNode', [
+            scalar('PartName', 'MainBody') + array('MaterialGroupNameList', [group])
+        ]) for group in groups
+    ])
+    return body + sets + scalar('DefaultPawnPartVisibilityGroup', 'Normal')
+
+
+def _rebuild(raw, h, name_end, new, out):
+    name_start = 72 + 20 * U('<I', raw, 68)[0]
+    check(
+        name_end + 8 + U('<Q', raw, name_end)[0] + 8 == h[6] and U('<Q', raw, h[6] - 8)[0] == 0,
+        '角色配置包含外部大数据',
+    )
+    header = bytearray(raw[:name_start] + expand_names(raw[name_start:name_end], new))
+    pad = (-len(header)) % 8
+    header += q(pad) + bytes(pad) + q(0)
+    add = len(header) - h[6]
+    newh = list(h)
+    header += raw[h[6]:h[1]]
+    for i in [1, *range(6, 13)]:
+        newh[i] += add
+    struct.pack_into('<13I', header, 0, *newh)
+    struct.pack_into('<Q', header, newh[8] + 8, len(out))
+    return bytes(header + out + raw[-4:])
+
+
+def patch(raw, mesh, bindings, *, proxy_groups=None):
     (pkg, leader, deps, h, names, name_end, data, fields, root, main, arrays, parts) = _read(raw)
     if mesh != leader:
         return None
+    if root is None:
+        if not proxy_groups:
+            return None
+        extended = names.copy()
+        fields_blob = _proxy_fields(extended, proxy_groups)
+        pos = fields['LinkedLayerPreset'][0]
+        payload = _rebuild(raw, h, name_end, extended[len(names):], data[:pos] + fields_blob + data[pos:])
+        result = _read(payload)
+        check(result[:3] == (pkg, leader, deps) and result[4] == extended, '邀约代理网格或依赖发生变化')
+        check(all(result[7][k][2:] == v[2:] for k, v in fields.items()), '邀约代理原有字段发生变化')
+        check({k: v[1] for k, v in result[10].items()} == proxy_groups, '邀约显隐分组回读失败')
+        check(result[7]['DefaultPawnPartVisibilityGroup'][5] == u(extended.index('Normal')) + u(0),
+              '邀约默认分组回读失败')
+        return pkg, payload, deps, dict(package=pkg, mesh=leader, source_sha256=hashlib.sha256(raw).hexdigest(),
+                                       groups=proxy_groups, added=proxy_groups, created_proxy_groups=True)
     new = []
     expected = {}
     edits = []
@@ -143,22 +233,7 @@ def patch(raw, mesh, bindings):
         end = pos + slot[2]
         struct.pack_into('<I', out, pos, U('<I', data, pos)[0] + len(change) // 8)
         out[end:end] = change
-    name_start = 72 + 20 * U('<I', raw, 68)[0]
-    check(
-        name_end + 8 + U('<Q', raw, name_end)[0] + 8 == h[6] and U('<Q', raw, h[6] - 8)[0] == 0,
-        '角色配置包含外部大数据',
-    )
-    header = bytearray(raw[:name_start] + expand_names(raw[name_start:name_end], new))
-    pad = (-len(header)) % 8
-    header += q(pad) + bytes(pad) + q(0)
-    add = len(header) - h[6]
-    newh = list(h)
-    header += raw[h[6]:h[1]]
-    for i in [1, *range(6, 13)]:
-        newh[i] += add
-    struct.pack_into('<13I', header, 0, *newh)
-    struct.pack_into('<Q', header, newh[8] + 8, len(out))
-    payload = bytes(header + out + raw[-4:])
+    payload = _rebuild(raw, h, name_end, new, out)
     prop, base, imports, _, _, _, _, again, _, _, actual, peers = _read(payload)
     check((prop, base, imports) == (pkg, mesh, deps), '改写意外改变了角色引用')
     check(
@@ -219,6 +294,41 @@ def visibility_sync(plan: dict) -> list[dict]:
     return out
 
 
+def _switch_defaults(plan):
+    """A child section must satisfy every containing outfit and its own switch."""
+    enabled = {}
+    for control in plan.get('controls', ()):
+        if control.get('kind') == 'texture':
+            continue
+        choices = control.get('choices')
+        if choices:
+            index = int(control.get('default', 0))
+            selected = set(choices[index].get('slots', ())) if 0 <= index < len(choices) else set()
+            affected = {i for choice in choices for i in choice.get('slots', ())}
+        else:
+            affected = set(control.get('slots', ()))
+            selected = set() if control.get('default') is False else affected
+        for i in affected:
+            enabled[i] = enabled.get(i, True) and i in selected
+    return enabled
+
+
+def proxy_visibility_groups(plan):
+    """Preserve all unmanaged sections. Only seed a proxy if a real alternative is hidden."""
+    states = _switch_defaults(plan)
+    slots = plan['slots']
+    native = int(plan.get('native_slots', plan.get('original_slots', len(slots))))
+    hidden = {i for i, slot in enumerate(slots)
+              if i >= native and not slot.get('placeholder') and states.get(i) is False}
+    if not hidden:
+        return None
+    names = [slot['slot'] for slot in slots]
+    if (any(not n.isascii() or not 0 < len(n) <= 1023 or n.casefold() == 'none' for n in names)
+            or len({n.casefold() for n in names}) != len(names)):
+        return None
+    return {'Normal': [n for i, n in enumerate(names) if i not in hidden], 'All': names}
+
+
 def avatar_visibility_bindings(plan: dict) -> list[tuple[str, str]]:
     """Return (source_slot, target_slot) bindings for CDA_PawnAvatar MainBody patching.
 
@@ -231,37 +341,14 @@ def avatar_visibility_bindings(plan: dict) -> list[tuple[str, str]]:
     seen = {target for _, target in bindings}
     slots = plan['slots']
     native = int(plan.get('native_slots', plan.get('original_slots', len(slots))))
-    controls = plan.get('controls', ())
-
+    states = _switch_defaults(plan)
     for i, slot in enumerate(slots):
         if i < native or slot.get('placeholder'):
             continue
         target = slot['slot']
         if target in seen:
             continue
-        controlling = []
-        for control in controls:
-            if control.get('kind') == 'texture':
-                continue
-            choices = control.get('choices')
-            if choices:
-                if any(i in choice.get('slots', ()) for choice in choices):
-                    controlling.append((control, choices))
-            elif i in control.get('slots', ()):
-                controlling.append((control, None))
-        if not controlling:
-            continue
-        visible = True
-        for control, choices in controlling:
-            if choices:
-                default_idx = int(control.get('default', 0))
-                if not (0 <= default_idx < len(choices)) or i not in choices[default_idx].get('slots', ()):
-                    visible = False
-                    break
-            elif control.get('default') is False:
-                visible = False
-                break
-        if visible:
+        if states.get(i):
             bindings.append(('*', target))
             seen.add(target)
     return bindings

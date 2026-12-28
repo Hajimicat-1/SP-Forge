@@ -15,7 +15,7 @@ from sp_global import _parse_name_batch
 from texcheck import prepare_png,verify_texture
 from hair_profile import verify_render_profile,read_render_profile,render_profile,render_slots,is_hair_name
 from sidecar import read_sidecar,sidecar_stamp
-from avatar_visibility import visibility_sync,avatar_visibility_bindings
+from avatar_visibility import visibility_sync,avatar_visibility_bindings,proxy_visibility_groups
 
 OUT=Path(sys.argv[1]).resolve() if __name__=='__main__' else Path.cwd()
 LOG=OUT/'logs'
@@ -251,6 +251,7 @@ def run():
         def check_scene_report(p):
             scene_checks[p['package']]=dict(
                 body=is_body_plan(p), team=p['avatar_packages'], plot=p['plot_packages'],
+                invitation=[pkg for pkg in p['avatar_packages'] if avatar_reports[pkg].get('created_proxy_groups')],
                 display=p['charshow_bp_packages']+p['charshow_map_packages'], followers=p['follow_packages'])
 
         skipped={r['package']:r for p in (plans or [standalone]) for r in p.get('skipped',[])}
@@ -328,13 +329,15 @@ def run():
             p['charshow_bp_packages']=[]
             p['charshow_map_packages']=[]
             body=is_body_plan(p)
-            bindings=avatar_visibility_bindings(p) if body and p['package'].startswith('/Game/ArtRes/CharRes/Hero/') else []
-            if bindings:
+            hero=body and p['package'].startswith('/Game/ArtRes/CharRes/Hero/')
+            bindings=avatar_visibility_bindings(p) if hero else []
+            defaults=proxy_visibility_groups(p) if hero else None
+            if bindings or defaults:
                 from avatar_visibility import matching_avatars,patch
                 has_avatar=False
                 for candidate,raw_cda in matching_avatars(p,store,warn):
                     has_avatar=True
-                    data=patch(raw_cda,p['package'],bindings)
+                    data=patch(raw_cda,p['package'],bindings,proxy_groups=defaults)
                     if not data:continue
                     avatar_package,avatar_payload,avatar_refs,report=data
                     valid_pkg(avatar_package)
@@ -342,7 +345,10 @@ def run():
                             '同一角色配置匹配到不同的显隐数据 '+avatar_package)
                     avatar_reports[avatar_package]=report
                     if avatar_package not in p['avatar_packages']:p['avatar_packages'].append(avatar_package)
-                    print('编队显示组',avatar_package,report['added'],flush=True)
+                    if report.get('created_proxy_groups'):
+                        print('补齐邀约默认显隐',avatar_package,len(defaults['Normal']),'/',len(defaults['All']),flush=True)
+                    else:
+                        print('编队显示组',avatar_package,report['added'],flush=True)
                 if not has_avatar:
                     msg='缺少对应的编队显示配置，未补齐编队显隐名单'
                     avatar_warnings[p['package']]=msg
@@ -663,6 +669,11 @@ def run():
                     packages.extend(p['namespace']+'/'+n for n in ('ABP_CloakHost','WBP_SPMotion'))
                     continue
                 if job['verify_panel'] and p['controls']:
+                    if scene_checks[p['package']].get('invitation') and not p.get('reuse_widget'):
+                        status('验证邀约角色暂停动画时的面板启动、换装和显隐恢复')
+                        ue(['-run=SPCheck','-InviteTest','-NoShaderCompile'],'invite'+str(i))
+                        require('SP_INVITE PASS' in (LOG/f'invite{i}.log').read_text(encoding='utf8',errors='replace'),
+                                '邀约场景显隐测试不完整')
                     status('在 UE 测试场景中验证各开关')
                     preview=['-CheckPreviewMotion'] if dynamics(p) and os.environ.get('SPFORGE_QA_MOTION')=='1' else []
                     ue(['-run=SPCheck','-NoShaderCompile',*preview],'check'+str(i))

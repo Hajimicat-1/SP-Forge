@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""SP Forge 1.6.0, Blender 5.0 extension."""
+"""SP Forge 1.6.1, Blender 5.0 extension."""
 from pathlib import Path
 import bpy,json,re
 from bpy.props import StringProperty,BoolProperty,EnumProperty,CollectionProperty

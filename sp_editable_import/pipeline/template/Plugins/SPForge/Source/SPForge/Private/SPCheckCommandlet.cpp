@@ -335,8 +335,24 @@ int32 USPCheckCommandlet::Main(const FString& Params)
     USPProbeInput* SimInput=NewObject<USPProbeInput>(PC);
     PC->PlayerInput=SimInput;
     PC->bShowMouseCursor=false;
-    AActor* Owner=W->SpawnActor<APawn>();
+    const bool InviteTest=Config.HasPanel() && FParse::Param(*Params,TEXT("InviteTest"));
+    AActor* Owner=InviteTest?W->SpawnActor<AActor>():W->SpawnActor<APawn>();
     auto* Target=NewObject<USkeletalMeshComponent>(Owner);
+    USkeletalMesh* InviteMesh=nullptr;
+    int32 InviteRoute=Config.Local;
+    if(InviteTest){
+        FString Peer;
+        if(FParse::Value(*Params,TEXT("InviteMesh="),Peer)){
+            InviteRoute=Config.Routes.IndexOfByPredicate([&](const auto& R){return R.Peers.Contains(Peer);});
+            SP_REQUIRE(InviteRoute!=INDEX_NONE && InviteRoute!=Config.Local,"separate invitation route");
+            InviteMesh=LoadObject<USkeletalMesh>(nullptr,*(Peer+TEXT(".")+FPackageName::GetShortName(Peer)));
+            SP_REQUIRE(InviteMesh && InviteMesh!=Mesh,"invitation peer loads");
+            // Commandlet world only. Never save the test mesh.
+            InviteMesh->SetPostProcessAnimBlueprint(nullptr);
+        }
+        Target->SetDisablePostProcessBlueprint(true);
+        Target->bPauseAnims=true;
+    }
     Target->SetSkeletalMeshAsset(Mesh);
     if (!FSlateApplication::IsInitialized()) {
         FSlateApplication::Create();
@@ -398,6 +414,7 @@ int32 USPCheckCommandlet::Main(const FString& Params)
     };
     // Drive the generated widget's Tick, with both real time and delta time advancing.
     // No input or animation code on the disabled preview may wake its post process.
+#include "CheckInvite.inl"
 #include "CheckTeamPreview.inl"
     auto CheckPreviewMotion=[&](UUserWidget* Widget,UBorder* Panel)->int32{
         auto* Sim=SpawnPreview(W->SpawnActor<APawn>(),Mesh,false);

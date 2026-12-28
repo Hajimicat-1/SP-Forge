@@ -593,6 +593,7 @@ bool MakeBootstrap(UAnimBlueprint* BP,UClass* WidgetClass,bool Follow=false){
     // in this world. Unbound hosts retry at low frequency even without key input.
     auto* Work=New<UK2Node_ExecutionSequence>(G,310,0,[](auto*){});
     Link(IfVisible->GetThenPin(),Exec(Work));
+    UEdGraphPin* UiOnly=nullptr;
     if(!Follow){
         const TCHAR* WakeFn=TEXT("SPWakeHost");
         auto* SelfNode=New<UK2Node_Self>(G,-1700,-1500,[](auto*){});
@@ -670,6 +671,28 @@ bool MakeBootstrap(UAnimBlueprint* BP,UClass* WidgetClass,bool Follow=false){
         auto* TickCall=Fn(G,UActorComponent::StaticClass(),TEXT("IsComponentTickEnabled"),-160,-1160);
         Link(WakeBody,Pin(TickCall,K::PN_Self));
         UEdGraphPin* GuardFlow=StillMe->GetThenPin();
+        // A presentation actor can keep its post instance while suppressing all
+        // animation updates. Allow only the current instance to supply masks.
+        if(!Silent){
+            auto* Split=New<UK2Node_ExecutionSequence>(G,-440,-1940,[](auto*){});
+            Link(GuardFlow,Exec(Split));
+            auto* Outer=Fn(G,UActorComponent::StaticClass(),TEXT("GetOwner"),-420,-2260);
+            Link(WakeBody,Pin(Outer,K::PN_Self));
+            auto* Owns=Gate(G,Split->GetThenPinGivenIndex(0),Valid(G,Return(Outer),-190,-2260),-40,-1940);
+            auto* IsHidden=New<UK2Node_VariableGet>(G,0,-2260,[](auto* N){
+                auto* P=FindFProperty<FProperty>(AActor::StaticClass(),TEXT("bHidden"));check(P);N->SetFromProperty(P,false,AActor::StaticClass());
+            });
+            Link(Return(Outer),Pin(IsHidden,K::PN_Self));
+            auto* Shown=Gate(G,Owns->GetThenPin(),Pin(IsHidden,TEXT("bHidden"),EGPD_Output),180,-1940);
+            auto* Attached=Gate(G,Shown->GetElsePin(),Return(SameHost),390,-1940);
+            // The timer has no animation delta. Never evaluate morphs twice or
+            // advance simulation on a component with its pose update suspended.
+            Link(Attached->GetThenPin(),SPSettings().MorphControls.IsEmpty()?Exec(HasMesh):Exec(Work));
+            // The scene may have removed the post graph after initialization.
+            // A pending old timer may request the shared UI but never write masks.
+            UiOnly=Attached->GetElsePin();
+            GuardFlow=Split->GetThenPinGivenIndex(1);
+        }
         if(TickCall->GetExecPin()){Link(GuardFlow,TickCall->GetExecPin());GuardFlow=Then(TickCall);}
         auto* MainAnim=Fn(G,USkeletalMeshComponent::StaticClass(),TEXT("GetAnimInstance"),-160,-1040);
         Link(WakeBody,Pin(MainAnim,K::PN_Self));
@@ -775,6 +798,7 @@ bool MakeBootstrap(UAnimBlueprint* BP,UClass* WidgetClass,bool Follow=false){
         S->TrySetDefaultValue(*Pin(SlowTimer,TEXT("bMaxOncePerFrame")),TEXT("true"));
     }
     auto* Existing=Gate(G,Work->GetThenPinGivenIndex(0),Valid(G,Current,350,-480),540,-250);
+    if(UiOnly)Link(UiOnly,Exec(Existing));
     auto* InViewport=Fn(G,UUserWidget::StaticClass(),TEXT("IsInViewport"),700,-410);
     Link(Current,Pin(InViewport,K::PN_Self));
     auto* Ready=Gate(G,Existing->GetThenPin(),Return(InViewport),990,-250);

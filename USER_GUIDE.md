@@ -1,4 +1,4 @@
-# SP Forge 1.6.0 user guide for Windows
+# SP Forge 1.6.1 user guide for Windows
 
 **Game compatibility** — Direct loading from `~mods` failed in a reported test on game version 1.0.0.31. SP Forge builds and checks packages offline. It does not provide a game loader. The new scene compatibility behavior has been checked in the editor. In-game behavior needs separate verification.
 
@@ -11,7 +11,7 @@ SP Forge lets you edit a Silver Palace character in Blender and start a local Un
 ### For editing
 
 1. Use **Windows x64** and **Blender 5.0**. Testing used Blender 5.0.1.
-2. Download [`sp_editable_import-1.6.0.zip`](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.0/sp_editable_import-1.6.0.zip) from the release assets. Leave it zipped. Restart Blender after updating an existing installation.
+2. Download [`sp_editable_import-1.6.1.zip`](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.1/sp_editable_import-1.6.1.zip) from the release assets. Leave it zipped. Restart Blender after updating an existing installation.
 3. In Blender, open **Edit → Preferences → Get Extensions**. Open the menu at the upper right, choose **Install from Disk**, and select the ZIP. Enable **SP Forge - Silver Palace** if needed.
 4. Move the pointer over the 3D Viewport and press **N**. Open the sidebar tab beginning with **SP**. The top panel heading includes **SP Forge**.
 
@@ -344,7 +344,11 @@ Open **查看场景兼容清单** in the build status area to see `compatibility
 - **Character showcase and cutscenes (`CharShow`, `Ultimate`, `GaCha`, `SeqRes`, `InteractableObjectActor`)** — Clears conflicting `OverrideMaterials` slots on `CharShow_<Hero>_Role.umap` (only when a non-placeholder slot conflicts with the level override; otherwise no `.umap` is emitted) and clears `bDisablePostProcessBlueprint` on target body components across showcase, ultimate, gacha, sequence, and interactable Blueprints/levels.
 - **Plot actors and preview recovery** — Checks the actor's actual leader and post-process binding before routing it. A target without its own native post-process retains the actor's route. An eligible unselected accessory can provide a fallback entry when the body cannot start its panel. The report lists the resulting overrides. Include your edited accessories in the same batch to keep them out of fallback selection. Separate mods targeting the same paths can still conflict.
 
-Test several trips between gameplay, team preview and character view. Check that colors, physics and visibility survive re-entry. A preview in a separate world with no active controller still needs an entry point.
+### Invitations
+
+Rebuild the mod after updating. Invitation support runs automatically. If the matching presentation proxy has no visibility groups and the outfit has hidden alternatives, SP Forge creates a default group from the material controls. A child part is visible only when every parent outfit selects it. The scene report lists these changes under **已补齐邀约代理的默认显隐分组**. Static exports and texture choices alone do not create new groups.
+
+An initialized body, hair or accessory host can start the shared panel while animation updates are paused. The game still needs to create at least one matching host and a local player in that world. For a direct-entry test, launch as another character, enter the invitation, open and close the panel, then cycle outfits. Return to gameplay and check team preview and character view. Check that colors, physics and visibility survive re-entry.
 
 ### Cross-directory and reduced-skeleton variants
 

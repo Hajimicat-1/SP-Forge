@@ -2,7 +2,7 @@
 
 Build Silver Palace character mods from Blender. Edit a body, hairstyle or accessory, connect materials to the original game slots, and package the selected meshes for one character. You can add hotkeys and color choices without opening the Unreal Editor interface.
 
-**[Download SP Forge for Blender](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.0/sp_editable_import-1.6.0.zip)**  ·  [User guide](USER_GUIDE.md)  ·  [Release notes](https://github.com/Hajimicat-1/SP-Forge/releases/tag/v1.6.0)
+**[Download SP Forge for Blender](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.1/sp_editable_import-1.6.1.zip)**  ·  [User guide](USER_GUIDE.md)  ·  [Release notes](https://github.com/Hajimicat-1/SP-Forge/releases/tag/v1.6.1)
 
 The Blender interface is in **Simplified Chinese**. This guide describes the controls in English by position, icon and menu order.
 
@@ -27,6 +27,12 @@ UE includes the two Epic plugins the build uses. The ZIP contains the source for
 4. In the row of two buttons above the build status, click the **check mark** on the left, review the output list, then click the **package** on the right. The build produces a ZIP with one or more matching sets of `.pak`, `.ucas` and `.utoc` files. Keep all sets from the same build together.
 
 See the [control map](USER_GUIDE.md#find-the-controls), [body and hair recipes](USER_GUIDE.md#choose-what-to-package) and [troubleshooting guide](USER_GUIDE.md#troubleshooting).
+
+## Changes in 1.6.1
+
+Invitation actors can now start the shared controls even when animation updates are paused. A matching accessory with its own panel host can also control a body that has no active post-process instance. For a presentation proxy missing all visibility groups, the builder derives the initial outfit from the material controls. The scene report identifies each new group set.
+
+Rebuild existing mods to include these changes. Test by entering an invitation directly after launching the game, opening the panel and cycling outfits.
 
 ## Changes in 1.6.0
 

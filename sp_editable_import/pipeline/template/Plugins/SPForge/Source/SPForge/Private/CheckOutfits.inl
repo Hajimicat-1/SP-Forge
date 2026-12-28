@@ -139,6 +139,19 @@
     };
     Still->ShowMaterialSection(0,0,false,0);
     TickPanel();
+    // The pure-switch probe may already have started the controller. A pawn
+    // added later is discovered on the next bounded 12-frame peer scan.
+    // Still require the active mesh and its original preview to match at once.
+    SP_REQUIRE(MatchesMasks(Peers[0],true) && MatchesMasks(Peers[1],true),"local outfit ready on first panel tick");
+    for(int32 Frame=0;Frame<12 && Peers.Num()>2;++Frame){
+        bool Ready=true;
+        for(int32 I=2;I<Peers.Num();++I)Ready&=MatchesMasks(Peers[I]);
+        if(Ready)break;
+        W->RealTimeSeconds+=1.0/60.0;
+        TickPanel();
+        SP_REQUIRE(UI->IsInViewport() && !Border->IsVisible() && !PC->bShowMouseCursor,
+                   "late outfit discovery stays silent");
+    }
     SP_REQUIRE(!Border->IsVisible() && !PC->bShowMouseCursor && !PC->IsInputKeyDown(PanelKey),"outfit restore stays collapsed before any key");
     SP_REQUIRE(DiskError && !DiskError->GetPropertyValue_InContainer(UI),"outfit settings initialized without errors");
     SP_REQUIRE(Matches(),"initial outfit selection, child values and all present mesh LODs before F8");
