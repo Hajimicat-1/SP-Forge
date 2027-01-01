@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""SP Forge 1.6.1, Blender 5.0 extension."""
+"""SP Forge 1.6.6, Blender 5.0 extension."""
 from pathlib import Path
 import bpy,json,re
 from bpy.props import StringProperty,BoolProperty,EnumProperty,CollectionProperty
@@ -153,6 +153,8 @@ class SPMain(bpy.types.Panel):
             box.label(text='等待同名骨骼网格 JSON · 放在模型旁自动补读',icon='INFO')
             box.label(text=meta['name']+'.json',icon='FILE_TEXT')
         if not o.get('sp_tree'):return
+        if not o.data.polygons and build.can_hide_hat(meta):
+            box.label(text='帽子没有面，导出时自动补占位三角并隐藏',icon='INFO')
         box.operator('wm.path_open',text='源目录  ·  '+Path(o['sp_root']).name,icon='FILE_FOLDER').filepath=o['sp_root']
         box.label(text=f"记录了 {len(meta['texture_baseline'])} 张贴图  ·  LOD0 编辑")
         box.label(text='小于 256×256 像素的贴图沿用原图',icon='IMAGE_DATA')

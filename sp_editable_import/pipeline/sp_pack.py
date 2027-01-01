@@ -6,7 +6,7 @@ from sp_profile import as_sp_mesh,preflight,versions
 from sp_global import _parse_name_batch
 from sp_packageid import _cityhash64_package as city, _hash_pair, _shift_mix, _K2, _MASK64, package_id
 from inspect_body import blake3
-from hair_profile import COMPONENT_SETTINGS, DYNAMIC_OPERATION, DYNAMIC_PARAMS, DYNAMIC_SLOTS, render_profile, render_slots, verify_render_profile
+from hair_profile import COMPONENT_SETTINGS, DYNAMIC_OPERATION, DYNAMIC_PARAMS, DYNAMIC_SLOTS, render_profile, render_slots, verify_render_profile, hidden_hat
 from hair_sampling import NIAGARA_VERSION, SAMPLING_TYPES, build_sampling_regions, encode_sampling
 import json, sys, shutil, zipfile
 
@@ -48,12 +48,16 @@ def make_lod_fields(source,names,screens,matcount,cpu_access=None):
  return u(len(blocks))+b''.join(blocks)
 
 def make_mesh(a,screens,physics,plan=None):
- old=decode(a,False);check(old['n']==1,'only one source LOD allowed');h,names,objs,e,bulk=getbody(a);h=list(h);check(len(objs)==1 and a[-4:]==bytes.fromhex('c1832a9e'),'bad object count')
+ old=decode(a,False);check(old['n']==1,'only one source LOD allowed');h,names,objs,e,bulk=getbody(a);h=list(h)
+ native=bool(plan and plan.get('native_morphs'))
+ check((native or len(objs)==1) and a[-4:]==bytes.fromhex('c1832a9e'),'bad object count')
+ check(native==bool(old['first']['morph_stream']),'unexpected or missing native morph stream')
  z,p=tags(e,names);new=[]
  if plan and (plan.get('physics_chains') or (plan.get('native_bones') and plan.get('morph_bone_count'))):
   from physics_order import append_chains
   e=append_chains(e,p,names,plan,old['first'])
  render=render_profile(plan)
+ hidden=hidden_hat(plan)
  if render is not None:
   check(list(screens)==render['screens'] and physics==render['rendering'],'render LOD or rendering reference differs from source')
  def fid(s):
@@ -99,7 +103,10 @@ def make_mesh(a,screens,physics,plan=None):
   sections=bytearray(lod_bytes)
   for section,slot in zip(sec,resolved,strict=True):
    flags=slot.get('section_flags')
-   if flags is not None:
+   if hidden:
+    struct.pack_into('<II',sections,section['visibility_offset']-start,0,0)
+    struct.pack_into('<I',sections,section['disabled_offset']-start,1)
+   elif flags is not None:
     struct.pack_into('<II',sections,section['visibility_offset']-start,flags['bCastShadow'],flags['bVisibleInRayTracing'])
   lod_bytes=bytes(sections)
   sampling=render.get('sampling')
@@ -139,19 +146,26 @@ def make_mesh(a,screens,physics,plan=None):
  export=bytes(properties)+e[p:start-4]+u(nl)+lod_bytes*nl+empty+bytes([nl,nl])+u(0)
  st=72+20*U('<I',a,68)[0];check(a[h[6]-8:h[6]]==q(0),'source already uses bulk map')
  header=bytearray(a[:st]+expand_names(a[st:bulk],new));pad=(-len(header))%8
- header+=q(pad)+bytes(pad)+q(32)+pack('<qqqII',len(export)-58,-1,0,0,0)
  # Extend import tables without shifting existing object indices. Keep the skeleton in serialize-before-serialize.
  paths,endnames=_parse_name_batch(a[h[12]:h[1]]);check(physics not in paths and a[h[12]+endnames:h[1]]==bytes(4*len(paths)),'unexpected import path names')
- public=a[h[6]:h[7]];imports=a[h[7]:h[8]];exports=bytearray(a[h[8]:h[9]]);exports[8:16]=q(len(export));bundle=a[h[9]:h[10]];dep=bytearray(a[h[10]:h[11]]);indices=a[h[11]:h[12]]
- check(len(dep)==20 and len(exports)==72,'one mesh expected');first,cc,cs,sc,ss=U('<5I',dep);check(first==0 and cc==cs==0 and ss==1 and len(indices)==4*(sc+1),'unsupported dependency order')
- dep[12:16]=u(sc+1);indices=indices[:-4]+si(impindex)+indices[-4:]
+ public=a[h[6]:h[7]];imports=a[h[7]:h[8]];bundle=a[h[9]:h[10]]
+ if native:
+  from native_morph import rebuild_native_exports,verify_native_morphs
+  exports,dep,indices,mesh_offset,payload=rebuild_native_exports(a,plan,old,export,nl,impindex)
+ else:
+  mesh_offset,payload=0,export
+  exports=bytearray(a[h[8]:h[9]]);exports[8:16]=q(len(export));dep=bytearray(a[h[10]:h[11]]);indices=a[h[11]:h[12]]
+  check(len(dep)==20 and len(exports)==72,'one mesh expected');first,cc,cs,sc,ss=U('<5I',dep);check(first==0 and cc==cs==0 and ss==1 and len(indices)==4*(sc+1),'unsupported dependency order')
+  dep[12:16]=u(sc+1);indices=indices[:-4]+si(impindex)+indices[-4:]
+ header+=q(pad)+bytes(pad)+q(32)+pack('<qqqII',mesh_offset+len(export)-58,-1,0,0,0)
  imports+=q(0x8000000000000000 | (len(paths)<<32) | (len(public)//8));public+=q(objecthash(physics.split('/')[-1]))
  paths_bin=expand_names(a[h[12]:h[12]+endnames],[physics])+bytes(4*(len(paths)+1))
  for i,piece in enumerate([public,imports,exports,bundle,dep,indices,paths_bin],6):
   h[i]=len(header);header.extend(piece)
- h[1]=len(header);struct.pack_into('<13I',header,0,*h);result=as_sp_mesh(bytes(header)+export+a[-4:])
- d=decode(result);check(d['first']['sha256']==hashlib.sha256(lod_bytes).hexdigest() and d['slots']==old['slots'] and d['n']==nl,'mesh mismatch')
+ h[1]=len(header);struct.pack_into('<13I',header,0,*h);result=as_sp_mesh(bytes(header)+payload+a[-4:])
+ d=decode(result,hidden=hidden);check(d['first']['sha256']==hashlib.sha256(lod_bytes).hexdigest() and d['slots']==old['slots'] and d['n']==nl,'mesh mismatch')
  preflight(result,d)
+ if native:verify_native_morphs(result,plan,d)
  if render is not None:verify_render_profile(result,plan,decoded=d)
  return result,paths
 

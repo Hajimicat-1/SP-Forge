@@ -120,7 +120,11 @@ def connect(source,target):
     if target.bl_idname==MORPH:
         require(a and b,'形态连线缺少网格分区')
         return
-    if a and b:require(a==b,'禁止跨部件连接 '+source.get('mesh','')+' → '+target.get('mesh',''))
+    if a and b and a!=b:
+        # Visibility is shared on the character board. Material assignments stay local.
+        require(target.bl_idname in (SW,GROUP) and source.bl_idname in (MAT,SW,GROUP)
+                and not source.get('locked') and source.id_data.get('board_v1'),
+                '材质分配不能跨网格 '+source.get('mesh','')+' → '+target.get('mesh',''))
     for node,scope in ((target,a),(source,b)):
         if scope and node.bl_idname in (SW,GROUP) and not node.get('scope'):
             frame=frame_for(node.id_data,scope)
@@ -279,7 +283,12 @@ def validate_links(tree,repair=False):
         if len(waiting)==len(pending):break
         pending=waiting
     if bad:tree['wire_notice']=bad[-1]
-    elif tree.get('wire_notice')=='「加入材质组」只能连到材质组':del tree['wire_notice']
+    elif (tree.get('wire_notice')=='「加入材质组」只能连到材质组'
+          or tree.get('wire_notice','').startswith('禁止跨部件连接 ')
+          or (tree.get('wire_notice','').startswith('紫色显隐控制只能接')
+              and any(l.to_node.bl_idname in (SW,GROUP) and l.from_node.get('scope')!=l.to_node.get('scope')
+                      for l in tree.links))):
+        del tree['wire_notice']
     return bad
 
 def place(n,frame,x,y):

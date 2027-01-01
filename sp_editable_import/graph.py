@@ -535,7 +535,7 @@ def wrap_selection(ctx,kind):
             '请选择自定义材质球、开关或材质组')
     obj=ctx.active_object
     scope=parts[0].get('scope') if parts else (obj.get('sp_id') if obj and obj.get('sp_tree')==tree else None)
-    require(scope and all(n.get('scope')==scope for n in parts),'请选择同一网格中的节点')
+    require(scope and all(n.get('scope') for n in parts),'请选择角色蓝图分区内的节点')
     frame=board.frame_for(tree,scope)
     require(frame is not None,'找不到当前网格的蓝图分区')
     # Splice into the first occupied parent input, leaving unrelated wires in place.

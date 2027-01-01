@@ -214,6 +214,27 @@ def resolve_predicate(
     return tests
 
 
+def native_hair_morphs(obj, names):
+    """Keep native targets available to animation curves, independent of preview slider values."""
+    keys = obj.data.shape_keys
+    require(keys and keys.use_relative, obj.name + ' 缺少原生相对形态键 ' + '、'.join(names))
+    rows = []
+    for name in names:
+        key = keys.key_blocks.get(name)
+        require(key and key != keys.reference_key and key.relative_key == keys.reference_key,
+                '请保留头发原生形态键及其基型绑定 ' + name)
+        require(not key.mute, '请取消静音以保留头发原生形态键 ' + name)
+        delta = _key_delta(obj, key)
+        require(np.isfinite(delta).all(), '原生形态键存在无效坐标 ' + name)
+        # FBX is exported in centimetres. The game/UE Y axis is opposite to Blender's.
+        delta *= np.array((100., -100., 100.), dtype=np.float32)
+        count = int(np.count_nonzero(np.max(np.abs(delta), axis=1) > 1.e-5))
+        require(count > 0, '头发原生形态键缺少有效位移 ' + name)
+        rows.append(dict(name=name, source_key=name, delta_count=count,
+                         minimum=delta.min(axis=0).tolist(), maximum=delta.max(axis=0).tolist()))
+    return rows
+
+
 def collect_object_morph_specs(obj) -> tuple[list[dict], set[str]]:
     """Inspect obj.sp_morphs and obj.data.shape_keys without resolving batch controls yet.
 
@@ -423,6 +444,8 @@ def compile_job_morphs(plans: list[dict], targets: list, *, inherit=False) -> No
 
     if inherit and shared_templates:
         for p_idx, (obj, specs, explicit) in enumerate(zip(targets, specs_by_plan, explicit_by_plan)):
+            if plans[p_idx].get('hidden_accessory'):
+                continue
             keys = obj.data.shape_keys if obj and obj.type == 'MESH' and obj.data else None
             if not keys or not keys.use_relative:
                 continue
@@ -459,6 +482,7 @@ def compile_job_morphs(plans: list[dict], targets: list, *, inherit=False) -> No
     compiled = compile_specs(specs_by_plan, plans, slot_mats_by_plan)
     for plan, rows in zip(plans, compiled):
         if rows:
+            require(not plan.get('native_morphs'), plan['object']+' 保留原生形态曲线时，同一网格暂不支持辅助骨形态键')
             plan['morphs'] = rows
             plan.setdefault('notices', []).append(f'骨骼驱动形态键 {len(rows)} 个（0 原生 MorphTarget）')
 

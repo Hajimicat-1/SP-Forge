@@ -1,4 +1,4 @@
-# SP Forge 1.6.1 user guide for Windows
+# SP Forge 1.6.6 user guide for Windows
 
 **Game compatibility** — Direct loading from `~mods` failed in a reported test on game version 1.0.0.31. SP Forge builds and checks packages offline. It does not provide a game loader. The new scene compatibility behavior has been checked in the editor. In-game behavior needs separate verification.
 
@@ -11,7 +11,7 @@ SP Forge lets you edit a Silver Palace character in Blender and start a local Un
 ### For editing
 
 1. Use **Windows x64** and **Blender 5.0**. Testing used Blender 5.0.1.
-2. Download [`sp_editable_import-1.6.1.zip`](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.1/sp_editable_import-1.6.1.zip) from the release assets. Leave it zipped. Restart Blender after updating an existing installation.
+2. Download [`sp_editable_import-1.6.6.zip`](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.6/sp_editable_import-1.6.6.zip) from the release assets. Leave it zipped. Restart Blender after updating an existing installation.
 3. In Blender, open **Edit → Preferences → Get Extensions**. Open the menu at the upper right, choose **Install from Disk**, and select the ZIP. Enable **SP Forge - Silver Palace** if needed.
 4. Move the pointer over the 3D Viewport and press **N**. Open the sidebar tab beginning with **SP**. The top panel heading includes **SP Forge**.
 
@@ -105,6 +105,8 @@ You can start editing before exporting the properties. Put the matching Skeletal
 
 Select the mesh in Object Mode and wait a few seconds. The refresh button, opening the graph and checking the export also trigger a check for missing metadata. A check mark below the refresh button confirms that the mesh JSON was read. Save the project again. The builder checks the bound file path and content digest again during export. If a source file changes while a job is running, run the export check again and rebuild. If the package name, sections or previously confirmed references conflict, check that the mesh and JSON came from the same export. Keep a copy of the project before changing source files.
 
+For a body with complete skeleton and physics references, an explicit `"PostProcessAnimBlueprint": null` means the mesh has no native post-process binding. SP Forge checks the matching SkeletalMesh record and preserves that state unless the mod needs an animation host. A missing field or an unreadable reference still needs a complete properties export.
+
 ## Edit a part
 
 Edit LOD0 on the imported object. Keep its armature and the names, hierarchy and rest pose of the original bones. Register any added bones as [physics chains](#add-a-physics-chain). Apply your own geometry modifiers before export. Leave the armature and SP preview modifiers in place. Keep a single armature modifier with vertex groups enabled. The build uses a temporary copy. The active shape key preview is ignored and your actual shape mix is baked. The dedicated cloak preview key is excluded on recognized relative-key profiles.
@@ -119,11 +121,11 @@ Look at `weights.source` in `verified.json` for the numbers of dropped influence
 
 ### Assign materials and control visibility
 
-Use the node icon to open the **character graph**. Each mesh has a separate frame. Blue nodes represent Blender materials, green nodes represent original material instances and amber nodes are switches. Keep all wires inside one frame. Locked original slots retain their native bindings.
+Use the node icon to open the **character graph**. Each mesh has a separate frame. Blue nodes represent Blender materials, green nodes represent original material instances and amber nodes are switches. Green material assignments stay on the same mesh. Purple visibility wires can connect frames on the same character graph. Locked original slots retain their native bindings.
 
 To create a custom part, enter Edit Mode, select faces from one slot and click the **plus** button. Name the part. The checkbox adds a visibility switch. Clear it if you want to group the part later. Both choices keep the original material assignment. You can also assign a new Blender material by hand and connect its node in Object Mode.
 
-Each custom material has two outputs. Follow the socket colors on the blue material node.
+Use the green and purple outputs for material assignment and visibility. The gray output is for [shape key links](#bone-driven-shape-keys).
 
 | Output | Where to connect it | Result |
 | --- | --- | --- |
@@ -154,6 +156,16 @@ Leave always-visible skin outside both outfits. Give each custom material its gr
 All off hides just the branches of this switch. Switching outfits preserves each child's choice. A switch can mix groups, individual materials and other switches. For example, put a scarf and a collar on two inputs of a child switch and connect its output to Day. Within Day, that child cycles through scarf, collar and neither.
 
 For unconnected selections the graph uses top-to-bottom order, then left to right. Wrapping existing siblings follows their parent socket order. After wiring, input order determines the cycle. Keep each purple output connected to at most one parent and each input to one child. Remove empty branches, muted links and cycles. Renaming or reordering choices may reset saved selections.
+
+### Link visibility across meshes
+
+To show a hat only with one outfit, use a single outfit switch on the character graph.
+
+1. Give the hat faces a custom material on `Hat01`. Keep its green **材质分配** wire connected to the original hat material instance.
+2. Connect the purple **显隐控制** output to an empty **显隐输入** on the Day group in `Body01`. Keep Day and Evening on the same switch.
+3. Select both meshes and enable batch export. **选中本角色可见普通部件** selects the visible regular parts. Check the list before building.
+
+The hat appears with Day and hides with Evening or All off. The switch has one button and one saved choice. You can also connect directly to a switch input to give the part its own choice. Two independent switches still require different hotkeys. If the check names a missing mesh, include it or disconnect the corresponding visibility wire.
 
 ### Hotkeys and colors
 
@@ -212,7 +224,13 @@ To drive a hat from a body switch, create the shape node on the hat and connect 
 
 The exporter approximates the shape with helper bones in the temporary export copy. You do not need to create these bones or paint their weights yourself. The animation host drives them while the original skeleton stays external. The exporter preserves original bone order, supports up to eight influences per vertex and requires fewer than 256 weighted bones per section. A vertex already using eight weights can use a dedicated child for one moving key. If the remaining budget cannot represent overlapping keys, reduce overlap or simplify weights before rebuilding.
 
-The report estimates displacement error at rest after weight quantization. Blended joints can differ in motion. The generated mesh has no native UE MorphTargets. Meshes with original facial expressions remain protected from export. AUTO State mapping requires a unique match for each edited island. If one cannot be found, use **统一使用当前造型** when you want both bodies to share geometry, or edit the State separately.
+The report estimates displacement error at rest after weight quantization. Blended joints can differ in motion. The helper-bone workflow creates no native UE MorphTargets. Meshes with original facial expressions remain protected from export. AUTO State mapping requires a unique match for each edited island. If one cannot be found, use **统一使用当前造型** when you want both bodies to share geometry, or edit the State separately.
+
+### Native hair shapes
+
+On supported hair meshes, SP Forge matches the original `.uemodel` names to the SkeletalMesh JSON `MorphTargets` list. Keep each matching key unmuted, with its original name and Basis as its relative key. The game can drive these curves after export. Moving the preview slider does not bake that value into the base hair.
+
+The export check lists the preserved keys. The build verifies the curve metadata and compressed vertex deltas in the package. Dynamic helper-bone shape keys on the same hair mesh and automatic variant remapping of native hair shapes remain unsupported.
 
 ## Add a physics chain
 
@@ -246,6 +264,12 @@ Expansion grows the fitted spheres. **Contact radius** adds thickness to the mov
 Choose an imported accessory mesh as the active object and leave batch export off for a standalone mod. A compatible asset such as Faessy’s Hat01 has a skeleton and rendering physics, with no native body physics, shadow physics or post-process reference. Keep its original SkeletalMesh JSON next to the `.uemodel`. The mesh name does not have to end with Hat01. Existing projects can use the same import.
 
 The builder checks the original material slots, socket parameters and LOD settings, then rebuilds supported area-weighted sampling regions from cooked triangles. When packaging a body, hair and accessories together with separate hair output, accessories stay in the main package.
+
+### Remove a hat
+
+For a compatible, independent `Hat01` mesh without native morph targets, delete all its faces in Edit Mode. Keep the object and armature binding. Include the empty object in the export. SP Forge adds a placeholder triangle for each original slot on the export copy, disables drawing, shadows and ray tracing on every LOD, and excludes these triangles from sampling.
+
+If you leave a plane or any other face, the hat follows the regular mesh export path. Projects that used the former hide checkbox now follow the face count. To switch the hat with an outfit, keep its faces and [link its visibility](#link-visibility-across-meshes).
 
 ## Choose what to package
 
@@ -366,7 +390,7 @@ For a specific target, enter one or more paths to compatible Hero, Boss or NPC b
 | The check button fails before packaging | Confirm the UE root contains `Engine/Binaries/Win64/UnrealEditor-Cmd.exe`. Select a standalone 64-bit Python 3.14 executable. Verify that each required mesh has its matching JSON. |
 | Engine mismatch | Select the root folder of your Windows UE 5.4.4 installation. SP Forge rebuilds the editor modules when the build ID changes. |
 | First compilation fails | Read `logs/EditorBuild.console.log`. Check the C++ workload, Windows SDK, and the engine's bundled .NET and UnrealBuildTool files. Restart Blender after installing build tools. |
-| Geometry is missing or a shortcut affects the wrong part | Check the face assignment and the complete node path within the mesh frame. Check the green assignment separately from the purple branch. Group parts before a switch if they should appear together. Verify the planned target in the export check. |
+| Geometry is missing or a shortcut affects the wrong part | Check each green assignment within its mesh. Follow the purple branch across frames and select every mesh it controls. Group parts before a switch if they should appear together. Verify the planned target in the export check. |
 | A chain stays still | Check for a skipped or static chain in the export plan. Verify the anchor, painted weights, physics checkbox and nonzero blend. Rebuild and repeat the preview test. |
 | Collision follows the wrong area | Check the actual face material and follow bones. Regenerate the record and inspect its green outlines. |
 | Hair export includes body textures | Set texture scope to option 4 or 3. Option 1 scans the whole character. Existing scenes keep their previous scope. For option 4, supply the material instance JSON files. |
@@ -376,6 +400,6 @@ For a specific target, enter one or more paths to compatible Hero, Boss or NPC b
 ## Limits and tested scope
 
 - Testing used Blender 5.0.1, UE 5.4.4 and CPython 3.14 x64. The 1.6.0 checks included material links, standalone accessories, mixed physics and shape keys, preview recovery, State mapping and a synthetic cross-directory target. Earlier game feedback applies to earlier builds.
-- Real hair testing used Ashley. Synthetic two-LOD tests covered hair without special effects, empty or missing dynamic parameters and repeated materials. Unsupported structures such as weighted whole-mesh sampling, bone-filtered regions, ambiguous derived slots, cloth or native morph targets may stop export. The body export path does not reconstruct area-weighted sampling regions.
+- Hair tests used Ashley and Susan. The Susan build preserved the native `Hair01_Hat` curve. Tests also covered an empty hat and a separate hat linked to a body outfit switch. Unsupported layouts such as weighted whole-mesh sampling, bone-filtered regions, ambiguous derived slots, cloth or other native morph layouts may stop export. The body export path does not reconstruct area-weighted sampling regions.
 - Distant levels reuse the edited LOD0 geometry at the recorded screen-size thresholds. Complex meshes may cost more to render at a distance.
 - Container checks and editor tests do not establish in-game compatibility. Appearance, physics and controls still need testing in the intended game version.

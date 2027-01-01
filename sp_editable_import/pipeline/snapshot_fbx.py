@@ -65,6 +65,35 @@ def bake_snapshot_mix(obj):
     obj.data.vertices.foreach_set('co',co)
 
 
+def hidden_hat_snapshot(obj,rig,plan):
+    """Make a skinned carrier in the isolated FBX scene. The package disables its sections."""
+    mesh=bpy.data.meshes.new('SP_HiddenHat')
+    bone=rig.data.bones.get('head') or rig.data.bones.get('root')
+    if not bone:raise ValueError('帽子骨架缺少 head 和 root 原骨')
+    x,y,z=bone.head_local
+    points=[];faces=[]
+    for i in range(len(plan['slots'])):
+        z0=z+i*.00045
+        points.extend([(x,y,z0),(x+.00028,y,z0),(x,y+.00028,z0+.00008)])
+        faces.append((3*i,3*i+1,3*i+2))
+    mesh.from_pydata(points,[],faces)
+    for i in range(plan['uv_count']):
+        uv=mesh.uv_layers.new(name='UV'+str(i))
+        for loop in mesh.loops:
+            uv.data[loop.index].uv=((0,0),(.01,0),(0,.01))[loop.index%3]
+    color=mesh.color_attributes.new(name='COL0',type='BYTE_COLOR',domain='CORNER')
+    for c in color.data:c.color=(0.,0.,0.,1.)
+    mesh.update()
+    obj.data=mesh
+    obj.animation_data_clear()
+    obj.constraints.clear()
+    obj.matrix_parent_inverse=Matrix.Identity(4)
+    obj.matrix_world=Matrix.Identity(4)
+    group=obj.vertex_groups.get(bone.name) or obj.vertex_groups.new(name=bone.name)
+    group.add(list(range(len(points))),1.,'REPLACE')
+    bpy.context.view_layer.update()
+
+
 def export():
     snap,out=map(Path,sys.argv[sys.argv.index('--')+1:])
     plan=json.loads((out/"plan.json").read_text(encoding='utf8'))
@@ -82,6 +111,10 @@ def export():
         o.select_set(True)
     bpy.context.view_layer.objects.active=obj
     bpy.context.view_layer.update()
+    from pipeline.hair_profile import hidden_hat
+    hidden=hidden_hat(plan)
+    if hidden:
+        hidden_hat_snapshot(obj,rig,plan)
     for o in (obj,rig):
         if any(abs(v-t)>1e-5 for row,ideal in zip(o.matrix_world,Matrix.Identity(4)) for v,t in zip(row,ideal)):
             raise ValueError('Apply object transforms before build')
@@ -93,7 +126,13 @@ def export():
     check_armature(obj)
     # Freeze key masks before vertex group filtering changes their values.
     morphs=plan.get('morphs',[])
-    if morphs:
+    native=plan.get('native_morphs',[])
+    if native:
+        from morphs import native_hair_morphs, prepare_snapshot_morphs
+        if morphs or plan.get('variant') or native_hair_morphs(obj,[m['name'] for m in native])!=native:
+            raise ValueError('原生头发形态键与预检不一致，或与辅助骨形态和变体映射混用')
+        prepare_snapshot_morphs(obj,native)
+    elif morphs:
         from morphs import prepare_snapshot_morphs
         prepare_snapshot_morphs(obj,morphs)
     weights_report={'source':apply_snapshot_weights(obj)}
@@ -121,7 +160,7 @@ def export():
         )
         if len(rig.data.bones)!=expected_bones:
             raise ValueError('物理骨快照与导出计划不一致')
-        if not morphs:
+        if not morphs and not native:
             bake_snapshot_mix(obj)
         obj.data.update()
         # Resolve source slot identities before replacing materials; clear() resets face indices.
@@ -134,8 +173,9 @@ def export():
                 if index in lookup or not 0 <= index < len(obj.material_slots):
                     raise ValueError('导出槽来源重复或越界 '+slot['slot'])
                 lookup[index]=i
-        face_indices=np.array([lookup[f.material_index] for f in mesh.polygons],dtype=np.int32)
-        if plan.get('variant'):
+        face_indices=(np.arange(len(plan['slots']),dtype=np.int32) if hidden else
+                      np.array([lookup[f.material_index] for f in mesh.polygons],dtype=np.int32))
+        if plan.get('variant') and not hidden:
             if plan['variant'].get('mode')=='RETARGET':
                 from variant_retarget import apply_retarget_to_snapshot
                 face_indices,report=apply_retarget_to_snapshot(obj,rig,plan,face_indices)
@@ -158,7 +198,7 @@ def export():
                 bpy.data.materials[spec['import_name']].name='Source_'+spec['import_name'];temp.name=spec['import_name']
             mesh.materials.append(temp)
         mesh.polygons.foreach_set('material_index',face_indices)
-        missing=[i for i,s in enumerate(plan['slots']) if s['placeholder']]
+        missing=[i for i,s in enumerate(plan['slots']) if s['placeholder'] and not hidden]
         if missing or any(len(p.vertices)!=3 for p in mesh.polygons):
             import bmesh
             bm=bmesh.new();bm.from_mesh(mesh)
@@ -203,7 +243,7 @@ def export():
             (out/'morph_bones.json').write_text(json.dumps(mb,ensure_ascii=False,indent=2),encoding='utf8')
             print('SP_MORPH_BONES',mb['stats'],flush=True)
         factor=Matrix.Scale(100.,4)
-        obj.data.transform(factor,shape_keys=False)
+        obj.data.transform(factor,shape_keys=bool(native))
         rig.data.transform(factor)
         bpy.context.scene.unit_settings.system='METRIC'
         bpy.context.scene.unit_settings.scale_length=.01

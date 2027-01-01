@@ -28,6 +28,9 @@ def save(obj):
 def import_mesh():
     pkg=plan['package']
     morphs=plan.get('morphs') or []
+    native=[row['name'] for row in plan.get('native_morphs',())]
+    require(not native or (not morphs and native==plan['hair_profile']['native_targets']),
+            'native hair targets must match the mesh and cannot share helper-bone morphs')
     require(isinstance(morphs,list),'morphs must be a list')
     morph_names=[row.get('name') for row in morphs if isinstance(row,dict)]
     require(len(morph_names)==len(morphs) and len(set(morph_names))==len(morph_names) and
@@ -52,13 +55,17 @@ def import_mesh():
              create_physics_asset=bool(plan['phys']),skeleton=skel)
         sk=ui.get_editor_property("skeletal_mesh_import_data")
         setp(sk,convert_scene=False,convert_scene_unit=False,
-            import_morph_targets=False,import_mesh_lo_ds=False,import_meshes_in_bone_hierarchy=False,
+            import_morph_targets=bool(native),import_mesh_lo_ds=False,import_meshes_in_bone_hierarchy=False,
             import_uniform_scale=1.0,transform_vertex_to_absolute=True,
             reorder_material_to_fbx_order=True,update_skeleton_reference_pose=False,
             use_t0_as_ref_pose=False,preserve_smoothing_groups=False,keep_sections_separate=False,
             normal_import_method=u.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS_AND_TANGENTS,
             vertex_color_import_option=u.VertexColorImportOption.REPLACE,
             threshold_position=0.000001,threshold_uv=0.000001,threshold_tangent_normal=0.000001)
+        if native:
+            # The temporary skeleton is excluded from the mod. Save curve flags on the mesh.
+            setp(ui.get_editor_property('anim_sequence_import_data'),add_curve_metadata_to_skeleton=False)
+            setp(sk,morph_threshold_position=0.000001)
         task=u.AssetImportTask()
         setp(task,filename=plan['fbx'],destination_path=pkg.rsplit('/',1)[0],destination_name=name,
              automated=True,save=False,replace_existing=False,options=ui,factory=u.FbxFactory())
@@ -80,8 +87,8 @@ def import_mesh():
     log(result['fbx_names'])
     require(len(arr)==len(plan["slots"]),"unexpected slot count")
     targets=mesh.get_editor_property('morph_targets')
-    require(not list(targets),'unexpected native MorphTargets in bone-driven/non-morph plan')
-    result['morph_targets']=[]
+    result['morph_targets']=[t.get_name() for t in targets]
+    require(sorted(result['morph_targets'])==sorted(native),'native MorphTargets changed during FBX import')
     matcache={}
     parent=u.load_asset('/Engine/EngineMaterials/DefaultMaterial')
     for i,src in enumerate(plan['slots']):

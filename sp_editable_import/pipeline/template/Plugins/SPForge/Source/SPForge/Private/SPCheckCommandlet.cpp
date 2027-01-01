@@ -534,7 +534,7 @@ int32 USPCheckCommandlet::Main(const FString& Params)
 #include "CheckMorphs.inl"
     }
     const auto& First=Config.LocalFirst();const int32 Part=First.Slots[0];
-    const bool HasOutfits=Config.Controls.ContainsByPredicate([](const FSPControl& C){return C.Outfit();});
+    const bool HasOutfits=Config.Controls.ContainsByPredicate([](const FSPControl& C){return C.Outfit() || !C.VisibilityId.IsEmpty();});
     const FKey PanelKey(*SPPhysical(Config.PanelKey));
     SP_REQUIRE(Target->GetMaterialIndex(*First.FirstSlot)==Part && Target->GetNumLODs()==(TestFive?Config.LODs:1),"first control slot and component LOD count");
     // This preview already exists when the first widget is opened. It never ticks again.

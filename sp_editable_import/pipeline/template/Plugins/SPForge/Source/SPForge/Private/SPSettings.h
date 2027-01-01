@@ -27,7 +27,7 @@ struct FSPControl {
     bool Outfit() const {return !Choices.IsEmpty();}
     bool Indexed() const {return Outfit() || Palette();}
     int32 Count() const {return Outfit()?Choices.Num():Images.Num();}
-    FString Identity;
+    FString Identity, VisibilityId;
     TArray<FString> Images, Parameters, BackParameters;
     FString BackImage;
     FName Cached, BackCached, Loaded, Pick;
@@ -112,6 +112,10 @@ struct FSPSettings {
     bool ReuseWidget=false;
     const FSPControl& FirstBinding(const FSPRoute& R)const{return Bindings[R.First];}
     const FSPControl& LocalFirst()const{return FirstBinding(Routes[Local]);}
+    const FSPControl* BindingOn(const FSPControl& Control,int32 Route)const{
+        for(int32 Index:Control.Members)if(Bindings[Index].Route==Route)return &Bindings[Index];
+        return nullptr;
+    }
     FString Mesh, Post, PanelKey, Character, Host, Widget;
     FString Background;
     float ImageOpacity=0.84f;
@@ -335,6 +339,8 @@ struct FSPSettings {
                 C.Slots.Add(Index);
             }
             if(C.Slots.IsEmpty())return false;
+            if(Row->HasField(TEXT("visibility_id")) &&
+               (Color || !Row->TryGetStringField(TEXT("visibility_id"),C.VisibilityId) || C.VisibilityId.IsEmpty()))return false;
             if(Kind==TEXT("outfit")){
                 TSet<int32> Used;
                 const auto& Options=Row->GetArrayField(TEXT("choices"));
@@ -347,8 +353,8 @@ struct FSPSettings {
                         if(!C.Slots.Contains(Slot)||Used.Contains(Slot))return false;
                         Used.Add(Slot);Slots.Add(Slot);
                     }
-                    // The last choice may hide every section controlled by this switch.
-                    if(Slots.IsEmpty() && C.Choices.Num()!=Options.Num())return false;
+                    // A linked choice can show sections exclusively on a different mesh.
+                    if(Slots.IsEmpty() && C.Choices.Num()!=Options.Num() && C.VisibilityId.IsEmpty())return false;
                 }
                 if(Used.Num()!=C.Slots.Num()||C.Count()<2)return false;
             }else if(!Color&&!Kind.IsEmpty()&&Kind!=TEXT("toggle"))return false;
@@ -357,7 +363,11 @@ struct FSPSettings {
             const bool bMatchesSharedSource=Existing!=INDEX_NONE && (
                 (!R.SharedControlsFrom.IsEmpty() && Routes[Controls[Existing].Route].Peers.Contains(R.SharedControlsFrom)) ||
                 (R.SharedControlsRoute!=INDEX_NONE && Controls[Existing].Route==R.SharedControlsRoute));
-            const bool bSharedMirror=bMatchesSharedSource
+            const bool bLinked=Existing!=INDEX_NONE && !C.VisibilityId.IsEmpty()
+                && Controls[Existing].VisibilityId==C.VisibilityId
+                && Controls[Existing].ChoiceNames==C.ChoiceNames && Controls[Existing].Title==C.Title
+                && !BindingOn(Controls[Existing],J);
+            const bool bSharedMirror=(bMatchesSharedSource || bLinked)
                 && (Controls[Existing].Palette()==Color)
                 && (Controls[Existing].Outfit()==C.Outfit())
                 && (Controls[Existing].Count()==C.Count());
@@ -409,14 +419,24 @@ struct FSPSettings {
         // the same decision and issue at most one visibility write per slot/LOD.
         for(auto& C:Controls)if(!C.Palette()){
             auto& R=Routes[C.Route];
-            for(const auto& Parent:Controls){
-                if(&Parent==&C || Parent.Route!=C.Route || !Parent.Outfit())continue;
+            if(!C.VisibilityId.IsEmpty()){
+                if(C.Members.Num()<2)return Fail(TEXT("missing linked mesh binding"));
+                for(int32 Choice=0;Choice+1<C.Choices.Num();++Choice){
+                    if(!C.Members.ContainsByPredicate([&](int32 I){return !Bindings[I].Choices[Choice].IsEmpty();}))
+                        return Fail(TEXT("linked outfit choice is empty on every mesh"));
+                }
+            }
+            for(const auto& Owner:Controls){
+                if(&Owner==&C || !Owner.Outfit())continue;
+                const auto* LocalParent=BindingOn(Owner,C.Route);
+                if(!LocalParent)continue;
+                const auto& Parent=*LocalParent;
                 const bool Overlaps=C.Slots.ContainsByPredicate([&](int Slot){return Parent.Slots.Contains(Slot);});
                 if(!Overlaps)continue;
                 if(C.Outfit() && Parent.Slots.Num()<C.Slots.Num())continue;
                 // A group containing only a nested selector can cover exactly
                 // the same slots as its child. The compiler emits parents first.
-                if(C.Outfit() && Parent.Slots.Num()==C.Slots.Num() && (&Parent > &C))continue;
+                if(C.Outfit() && Parent.Slots.Num()==C.Slots.Num() && LocalParent>&Bindings[C.Members[0]])continue;
                 const int32 Option=Parent.Choices.IndexOfByPredicate([&](const auto& Group){
                     return !C.Slots.ContainsByPredicate([&](int Slot){return !Group.Contains(Slot);});
                 });

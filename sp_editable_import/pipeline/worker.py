@@ -9,11 +9,11 @@ if __name__=='__main__' and sys.version_info[:2]!=(3,14):
     problem='失败 · 后台程序需要 Windows x64 Python 3.14，请在构建设置中核对路径'
     (Path(sys.argv[1])/'status.txt').write_text(problem,encoding='utf8')
     raise SystemExit(problem)
-from delivery import is_body_plan,extra_textures, job_control_groups,valid_pkg,require,digest,local,resolve_source,valid_key,palette_packages,texture_only_plan,assign_streaming
+from delivery import check_null_body_post,is_body_plan,extra_textures, job_control_groups,valid_pkg,require,digest,local,resolve_source,valid_key,palette_packages,texture_only_plan,assign_streaming
 from sp_pack import read,put_container,id64,make_mesh,new_store,finalize_store,decode,store_rows,preflight,getbody,objecthash,tags,U,replace_store_dependencies
 from sp_global import _parse_name_batch
 from texcheck import prepare_png,verify_texture
-from hair_profile import verify_render_profile,read_render_profile,render_profile,render_slots,is_hair_name
+from hair_profile import verify_render_profile,read_render_profile,render_profile,render_slots,is_hair_name,hidden_hat
 from sidecar import read_sidecar,sidecar_stamp
 from avatar_visibility import visibility_sync,avatar_visibility_bindings,proxy_visibility_groups
 
@@ -44,7 +44,7 @@ def check_sidecar(p):
     if not p.get('sidecar_source'):
         require(not p.get('sidecar_sha256') and not sidecar_stamp(model),message)
         return {}
-    data=read_sidecar(model,0,p['package'],include_record=bool(render_profile(p)))
+    data=read_sidecar(model,0,p['package'],include_record=bool(render_profile(p)) or not p['post'])
     require(data.get('source') and Path(data['source'])==Path(p['sidecar_source']) and
             data.get('sidecar_sha256') and data['sidecar_sha256']==p.get('sidecar_sha256'),message)
     return data
@@ -66,7 +66,8 @@ def host_required(plan):
     return (has_panel(plan) and not plan.get('passive_palette')) or dynamics(plan) or bool(visibility_sync(plan))
 
 def verify(a,p):
-    info=decode(a);boundary=preflight(a,info);first=info['first'];slots=p['slots']
+    hidden=hidden_hat(p)
+    info=decode(a,hidden=hidden);boundary=preflight(a,info);first=info['first'];slots=p['slots']
     skin=first['skin']
     p.setdefault('weight_report',{})['cooked']=skin
     require(skin['min_sum']==skin['expected_sum']==skin['max_sum'],
@@ -99,7 +100,13 @@ def verify(a,p):
     hair=render if p.get('hair_profile') else None
     direct=[dict(slot=s['slot'],triangles=sec['triangles'],parts=s['direct']) for s,sec in zip(slots,first['sections']) if s.get('direct')]
     extra={}
+    if p.get('native_morphs'):
+        from native_morph import verify_native_morphs
+        extra['native_morphs']=verify_native_morphs(a,p,info)
+    else:
+        require(not first['morph_stream'],'成品出现未计划的原生形态')
     if p.get('accessory_profile'):extra['accessory']=render
+    if hidden:extra['hidden_accessory']=dict(disabled_lods=info['n'],disabled_sections=len(slots),shadow=False,ray_tracing=False)
     if p.get('morphs'):
         require(all(m.get('bones') for m in p['morphs']),'形态计划缺少骨骼驱动记录')
         extra['morphs']=p['morphs']
@@ -505,9 +512,15 @@ def run():
             check_scene_report(p)
             for notice in p.get('notices',[]):print(p['object'],notice,flush=True)
             render=render_profile(p)
+            native=p.get('native_morphs',[])
+            require([row['name'] for row in native]==(p.get('hair_profile') or {}).get('native_targets',[])
+                    and (not native or not (p.get('morphs') or p.get('variant'))),
+                    '原生头发形态与源网格不匹配，或与辅助骨形态和变体映射混用')
             if render:
                 require(source.get('source'),'找不到网格渲染属性 JSON')
                 record=source['mesh_record']
+                if hidden_hat(p):
+                    require(not record['Properties'].get('MorphTargets'),'含原生形态的帽子不能作为隐藏占位导出')
                 require(record.get('Name')==p['object'] and is_hair_name(p['object'])==bool(p.get('hair_profile')) and
                         read_render_profile(record,[s['slot'] for s in p['slots'][:p['original_slots']]])==render and
                         source['skeleton']==p['skeleton'] and source['package']==p['package'] and
@@ -516,7 +529,10 @@ def run():
                 require(p['screens']==render['screens'] and p['rendering']==render['rendering'],'网格 LOD 或渲染物理引用不符')
             else:
                 for k in ('phys','shadow','post'):
-                    if k=='post' and not p[k] and p.get('variant',{}).get('mode')=='RETARGET':continue
+                    if k=='post' and p[k]=='':
+                        if p.get('variant',{}).get('mode')!='RETARGET':
+                            check_null_body_post(source,p['object'],p['package'],p)
+                        continue
                     valid_pkg(p[k])
             if p.get('physics_chains') and render:
                 # Existing unfiltered sampling regions cover all native bones.

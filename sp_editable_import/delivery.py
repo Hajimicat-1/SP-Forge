@@ -236,8 +236,9 @@ def control_groups(rows, panel_key):
     return groups
 
 def job_control_groups(plans):
-    """Each independent mesh owns its keys. A shared State host counts only once."""
+    """Merge only explicit projections of the same switch, never unrelated duplicate keys."""
     groups={};owner={};panel=None
+    linked={}
     for p in plans:
         if not p['controls'] or p.get('reuse_host') or p.get('variant',{}).get('mode')=='RETARGET':continue
         mesh=p['object']
@@ -245,9 +246,27 @@ def job_control_groups(plans):
         require(panel==p['panel_key'],'同一角色的部件蓝图需使用相同面板键 '+panel)
         for key,rows in control_groups(p['controls'],panel).items():
             def title(row):return row.get('material',row['label']).rsplit('/',1)[-1]
+            c=rows[0]
+            identity=c.get('visibility_id')
+            if identity:
+                names=c.get('visibility_meshes',[])
+                require(len(rows)==1 and c.get('kind')!='texture' and len(set(names))==len(names)>1
+                        and mesh in names and c.get('slots'),'跨网格显隐来源无效 '+key)
+                signature=(key,c['label'],c.get('kind'),tuple(names),tuple(x['label'] for x in c.get('choices',())))
+                expected,members=linked.setdefault(identity,(signature,{}))
+                require(signature==expected and mesh not in members,'跨网格开关的档位、按键或来源不匹配 '+key)
+                members[mesh]=c
             if key in owner:
+                if identity and identity==groups[key][0].get('visibility_id'):
+                    groups[key].extend(rows)
+                    continue
                 raise ValueError(f'不同网格不能共用热键 {key} · {owner[key]}（{title(groups[key][0])}） / {mesh}（{title(rows[0])}）')
             owner[key]=mesh;groups[key]=rows
+    for (key,_,_,names,options),members in linked.values():
+        missing=set(names)-members.keys()
+        require(not missing,'跨网格显隐 '+key+' 需要同时选中并打包有面的网格 · '+'、'.join(sorted(missing)))
+        for i,label in enumerate(options[:-1]):
+            require(any(row['choices'][i]['slots'] for row in members.values()),'跨网格档位没有可导出三角面 '+label)
     return groups
 
 def palette_packages(control):
@@ -340,6 +359,21 @@ def is_body_plan(plan):
     return bool((not package or leaf == name) and re.search(r'(?:^|_)Body[0-9]*$', name, re.I))
 
 
+def check_null_body_post(source, name, package, refs):
+    """Confirm a full physics body against its bound sidecar, including older .blend files."""
+    if __package__:
+        from .sidecar import explicit_null_post
+    else:
+        from sidecar import explicit_null_post
+    require(is_body_plan(dict(object=name, package=package)) and explicit_null_post(source),
+            '属性 JSON 缺少 post 或引用无效，不能猜测目标路径')
+    extra=source['extra_refs']
+    require(source['mesh_record'].get('Name')==name and source.get('package')==package and
+            source['skeleton']==refs['skeleton'] and source['physics']==refs['phys'] and
+            extra['shadow']==refs['shadow'] and extra['rendering']==refs['rendering'] and
+            extra['screens']==refs['screens'], '身体网格的骨架、物理引用或 LOD 属性与源 JSON 不一致')
+
+
 def profile(meta, *, candidate=None):
     pkg=meta['package']; layout=meta['layout']; sk=meta.get('skeleton');extra=meta.get('extra_refs',{})
     if not meta.get('source') and meta.get('profile') and layout['character']=='Munin' and re.fullmatch('SK_MuninDefault_C_(State01_)?Body01',meta['name']):
@@ -352,7 +386,8 @@ def profile(meta, *, candidate=None):
     from .pipeline.hair_profile import is_hair_name,read_render_profile
     hair=is_hair_name(meta['name'])
     rendering_only=not any(refs[k] for k in ('phys','shadow','post')) and bool(refs['rendering'])
-    if hair or rendering_only:
+    empty_body_post=not refs['post'] and not rendering_only and is_body_plan(dict(object=meta['name'],package=pkg))
+    if hair or rendering_only or empty_body_post:
         from .sidecar import sidecar_paths, read_sidecar
         model=Path(layout['root'])/layout['character_path']
         path=Path(meta['source'])
@@ -371,10 +406,12 @@ def profile(meta, *, candidate=None):
             require([row['material'] for row in render['material_slots']]==[s['material_path'] for s in meta['slots']], '网格的材质路径已变化')
             require(candidate['skeleton']==sk and candidate.get('package')==pkg and candidate['extra_refs']==extra,
                     '骨架、资源引用或 LOD 属性已变化，请核对导入源')
+        elif empty_body_post:
+            check_null_body_post(candidate,meta['name'],pkg,dict(**refs,screens=extra.get('screens')))
         elif any(k in props for k in ('MaterialSlotDynamicParameters','MaterialSlotRenderOrders','ComponentPreSettings','SamplingInfo','bEnableManualSort')):
             raise ValueError('该头发的物理或后处理配置与已验证结构不同')
     for k,p in refs.items():
-        if rendering_only and k in ('phys','shadow','post'):
+        if (rendering_only and k in ('phys','shadow','post')) or (empty_body_post and k=='post'):
             refs[k]=''
             continue
         require(p,'属性 JSON 缺少 '+k+'，不能猜测目标路径');valid_pkg(p)

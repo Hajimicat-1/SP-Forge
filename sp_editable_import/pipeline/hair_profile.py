@@ -31,6 +31,26 @@ def is_hair_name(name):
     return isinstance(name, str) and _HAIR_NAME.search(name) is not None
 
 
+def is_hat_name(name):
+    return isinstance(name, str) and re.search(r'(?:^|_)Hat[0-9]*$', name, re.I) is not None
+
+
+def hidden_hat(plan):
+    if not plan or not plan.get('hidden_accessory'):
+        return False
+    profile = plan.get('accessory_profile') or {}
+    slots = plan.get('slots') or []
+    _require(plan['hidden_accessory'] is True and is_hat_name(plan.get('object')) and
+             not plan.get('hair_profile') and profile and slots and
+             not any(plan.get(k) for k in ('post', 'phys', 'shadow', 'controls', 'physics_chains',
+                                            'native_morphs', 'morphs', 'visibility_sync')) and
+             len(slots) == plan.get('original_slots') == len(profile.get('material_slots', ())) and
+             all(s.get('placeholder') and s.get('tris') == 1 and s.get('source_index') is None
+                 and not s.get('direct') and s['slot'] == src['slot'] and s['material'] == src['material']
+                 for s, src in zip(slots, profile['material_slots'])), '隐藏帽子须保留原始槽和静态占位分段')
+    return True
+
+
 def render_profile(plan):
     """Share serialization without routing accessories into the hair package."""
     if not plan:
@@ -80,6 +100,25 @@ def _source_sections(models, lod_count, material_count):
         all_sections.append(sections)
     _require(set(flags) == set(range(material_count)), '找不到原始材质槽的分段属性')
     return all_sections, flags
+
+
+def native_target_names(mesh_export):
+    """Use the mesh's own FModel references. A user-created shape key is not a game curve."""
+    props = mesh_export.get('Properties', {})
+    references = props.get('MorphTargets', [])
+    _require(isinstance(references, list), '原生形态引用列表无效')
+    names = []
+    for ref in references:
+        label = ref.get('ObjectName') if isinstance(ref, dict) else None
+        prefix = "MorphTarget'" + mesh_export['Name'] + ":"
+        _require(isinstance(label, str) and label.startswith(prefix) and label.endswith("'")
+                 and _package(ref) == mesh_export.get('Package'), '原生形态引用与网格不匹配')
+        name = label[len(prefix):-1]
+        _require(re.fullmatch('[a-zA-Z0-9_]{1,63}', name) and name.casefold() != 'none',
+                 '无法原样保留的形态名称 ' + name)
+        names.append(name)
+    _require(len(set(name.casefold() for name in names)) == len(names), '原生形态名称重复')
+    return names
 
 
 def read_render_profile(mesh_export, slots):
@@ -154,8 +193,11 @@ def read_render_profile(mesh_export, slots):
         for index, row in enumerate(material_slots):
             row['section_flags'] = flags[index]
     sampling = read_sampling_profile(props.get('SamplingInfo'), lod_sections, names, _require, _is_name)
-    return dict(absent=absent, empty=empty, screens=screens, cpu_access=cpu_access, rendering=rendering, material_slots=material_slots, sampling=sampling,
-                component_settings={key: settings[key] for key in _COMPONENT_SWITCHES if key in settings}, manual_sort=manual_sort)
+    profile = dict(absent=absent, empty=empty, screens=screens, cpu_access=cpu_access, rendering=rendering, material_slots=material_slots, sampling=sampling,
+                   component_settings={key: settings[key] for key in _COMPONENT_SWITCHES if key in settings}, manual_sort=manual_sort)
+    if is_hair_name(mesh_export.get('Name')) and props.get('MorphTargets'):
+        profile['native_targets'] = native_target_names(mesh_export)
+    return profile
 
 
 def render_slots(plan):
@@ -227,7 +269,8 @@ def verify_render_profile(a, plan, *, decoded=None):
 
     header, names, _, export, _ = getbody(a)
     props, _ = tags(export, names)
-    mesh = decoded if decoded is not None else decode(a)
+    hidden = hidden_hat(plan)
+    mesh = decoded if decoded is not None else decode(a, hidden=hidden)
     slots = render_slots(plan)
     count = len(slots)
     _require([name for name, _ in mesh['slots']] == [s['slot'] for s in plan['slots']], '回读的材质槽与计划不符')
@@ -293,7 +336,7 @@ def verify_render_profile(a, plan, *, decoded=None):
     _require([s['mat'] for s in sections] == list(range(count)), 'LOD0 回读的渲染分段顺序不符')
     section_flags = []
     for section, row in zip(sections, slots, strict=True):
-        flags = row.get('section_flags')
+        flags = dict.fromkeys(_SECTION_FLAGS, False) if hidden else row.get('section_flags')
         if flags is not None:
             _require(all(section[key] == value for key, value in flags.items()), f'{row["slot"]} 的回读分段可见性不符')
         section_flags.append(flags)

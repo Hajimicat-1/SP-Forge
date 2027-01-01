@@ -319,7 +319,8 @@ def _expand_state_siblings(p: dict, obj, mode: str, manual: set[str], plans: lis
             sidecar_source=meta['source'],
             sidecar_sha256=meta['sidecar_sha256'],
             namespace='/Game/SPForge/' + p['character'] + '/M' + hashlib.sha256(layout['package'].encode()).hexdigest()[:12],
-            variant=dict(mode=mode, source=p['character_path'], source_sha256=p['source_sha256']),
+            variant=dict(mode='SAME' if p.get('hidden_accessory') else mode,
+                         source=p['character_path'], source_sha256=p['source_sha256']),
         )
         plans.append(q)
         targets.append(obj)

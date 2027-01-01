@@ -35,9 +35,13 @@
     // independently of the Blueprint that handles and applies input.
     for(auto& Probe:Switches){
         for(int32 I=0;I<Switches.Num();++I){
-            const auto& Parent=*Switches[I].Spec;
-            if(&Parent==Probe.Spec || Parent.Route!=Probe.Spec->Route || !Parent.Outfit())continue;
-            if(Probe.Selection && Parent.Slots.Num()==Probe.Spec->Slots.Num() && (&Switches[I] > &Probe))continue;
+            const auto& CandidateParent=*Switches[I].Spec;
+            if(&CandidateParent==Probe.Spec || !CandidateParent.Outfit())continue;
+            const auto* LocalParent=Config.BindingOn(CandidateParent,Probe.Spec->Route);
+            if(!LocalParent)continue;
+            const auto& Parent=*LocalParent;
+            if(Probe.Selection && Parent.Slots.Num()==Probe.Spec->Slots.Num() &&
+               LocalParent>&Config.Bindings[Probe.Spec->Members[0]])continue;
             for(int32 Option=0;Option<Parent.Choices.Num();++Option){
                 if(!Probe.Spec->Slots.ContainsByPredicate([&](int32 Slot){return !Parent.Choices[Option].Contains(Slot);})){
                     Probe.Parents.Emplace(I,Option);
@@ -381,7 +385,13 @@
         SP_REQUIRE(Position && Position->Struct==TBaseStructure<FVector2D>::Get() &&
                    Position->ContainerPtrToValuePtr<FVector2D>(Saved)->Equals(SavedPosition,0.01),"outfit position persisted");
     }
-    if(Peers.Num()>2)UE_LOG(LogTemp,Display,TEXT("SP_VERIFY ROUTES DONE"));
+    if(Peers.Num()>2){
+        for(const auto& Probe:Switches)if(!Probe.Spec->VisibilityId.IsEmpty()){
+            UE_LOG(LogTemp,Display,TEXT("SP_VERIFY LINK key=%s bindings=%d choices=%d cold=%d"),
+                   *Probe.Spec->Key,Probe.Spec->Members.Num(),Probe.Selection?Probe.Spec->Count():2,Cold);
+        }
+        UE_LOG(LogTemp,Display,TEXT("SP_VERIFY ROUTES DONE"));
+    }
     for(int32 I=2;I<Peers.Num();++I){
         auto* Component=Peers[I].Component;
         auto* PreviewOwner=Component->GetOwner();

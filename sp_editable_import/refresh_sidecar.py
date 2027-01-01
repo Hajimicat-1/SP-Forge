@@ -8,8 +8,8 @@ from time import monotonic
 import bpy
 
 from . import bridge
-from .delivery import require, valid_pkg
-from .sidecar import long_package, read_sidecar, sidecar_hash, sidecar_paths, sidecar_stamp
+from .delivery import is_body_plan, require, valid_pkg
+from .sidecar import explicit_null_post, long_package, read_sidecar, sidecar_hash, sidecar_paths, sidecar_stamp
 
 
 def _has_slots(meta):
@@ -31,7 +31,7 @@ def _known_ref(key, value):
             all(a > b for a, b in zip(value, value[1:])))
 
 
-def pending(meta):
+def pending(meta, *, candidate=None):
     if not _has_slots(meta):
         return True
     refs = _profile_refs(meta)
@@ -39,6 +39,9 @@ def pending(meta):
     # profile reader still checks the actual record before committing changes.
     if not any(refs[k] for k in ('physics','shadow','post_process')):
         return not all(_known_ref(k, refs[k]) for k in ('skeleton','rendering','screens'))
+    if (not refs['post_process'] and candidate and explicit_null_post(candidate)
+            and is_body_plan(dict(object=meta['name'], package=meta['package']))):
+        del refs['post_process']
     return not all(_known_ref(key, value) for key, value in refs.items())
 
 
@@ -222,7 +225,7 @@ def refresh_metadata(obj, meta):
                      slot_source=candidate['slots'], slots=slots, slot_basis=basis)
     if has_slots:
         _check_confirmed_refs(meta, refreshed)
-    if not pending(refreshed):
+    if not pending(refreshed, candidate=candidate):
         from .delivery import profile
         profile(refreshed, candidate=candidate)
     manifest = json.dumps(refreshed, ensure_ascii=False, separators=(',', ':'))

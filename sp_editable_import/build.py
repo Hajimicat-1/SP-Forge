@@ -5,7 +5,7 @@ from datetime import datetime
 from .delivery import is_body_plan,extra_textures,job_control_groups,include_colors,require,validate_source,profile,texture_changes,valid_pkg,rig_signature,texture_only_plan,digest
 from .graph import compile_slots
 from .skin_weights import plan_weights,check_armature
-from .pipeline.hair_profile import render_profile,render_slots
+from .pipeline.hair_profile import render_profile,render_slots,is_hat_name
 
 HERE=Path(__file__).resolve().parent
 JOB=None;LATEST=None
@@ -42,22 +42,67 @@ def _check_color_attributes(obj, expected):
         raise ValueError(f"{obj.name} 含 {len(layers)} 层顶点色 {names}，当前模型要求保留 {expected} 层原始顶点色（请删除多余层，例如 {hint}）")
     raise ValueError(f"{obj.name} 含 {len(layers)} 层顶点色 {names}，当前模型要求保留 {expected} 层原始顶点色（请补齐原始顶点色层）")
 
+def can_hide_hat(meta):
+    return bool(is_hat_name(meta.get('name')) and meta.get('source') and not meta.get('morph_count')
+                and meta.get('extra_refs',{}).get('rendering') and not meta.get('physics')
+                and not meta.get('extra_refs',{}).get('shadow') and not meta.get('post_process'))
+
+
+def prepare_hidden_hat(obj,rig,meta,mode,refs,extra):
+    from .graph import board,panel
+    require(not board.numbered(obj),'请用原帽子网格导出，不能对编号分离件单独隐藏')
+    require(can_hide_hat(meta) and refs.get('accessory_profile'),'隐藏仅适用于无原生形态的独立帽子网格')
+    require(all(abs(x-(i==j))<1e-5 for i,row in enumerate(rig.matrix_world) for j,x in enumerate(row)),
+            '骨架位置、旋转或缩放异常，请检查原始绑定')
+    require(1<=meta['uv_count']<=8 and meta['color_count']==1,'不支持的原帽子 UV 或顶点色配置')
+    require(not extra.get('physics_chains'),'空帽子上有新增骨链权重，请先移除该帽子的权重')
+    slots=[dict(slot=s['name'],material=valid_pkg(s['material_path']),source_index=None,uid=s['id'],
+                placeholder=True,tris=1,import_name=f'SPF_{i:03d}X') for i,s in enumerate(meta['slots'])]
+    require(slots and len(slots)==len(refs['accessory_profile']['material_slots']),'原帽子材质槽不完整')
+    render_slots(dict(slots=slots,**refs))
+    layout=meta['layout']
+    ns='/Game/SPForge/'+layout['character']+'/M'+hashlib.sha256(meta['package'].encode()).hexdigest()[:12]
+    preview=dict(vertices=3*len(slots),cutoff=.02,filtered_influences=0,filtered_vertices=0,
+                 normalized=0,interpolated=0,nearest=0)
+    skipped=[]
+    textures=texture_changes(meta,mode,skipped) if mode in ('ALL','CHANGED') else []
+    return dict(**layout,**refs,**extra,object=meta['name'],mesh_object=obj.name,source_sha256=meta['sha256'],
+                bone_count=meta['bone_count'],uv_count=meta['uv_count'],hidden_accessory=True,
+                weight_preview=preview,notices=['隐藏原帽子 · 所有 LOD 禁用绘制和阴影，跳过此帽子的开关'],
+                _morph_specs=[],_morph_explicit=[],sidecar_source=meta['source'],sidecar_sha256=meta['sidecar_sha256'],
+                slots=slots,original_slots=len(slots),native_slots=len(slots),controls=[],
+                panel_key=panel(obj['sp_tree']),namespace=ns,textures=textures,skipped=skipped)
+
+
 def prepare(obj,mode):
     rig=check_armature(obj)
     meta=validate_source(obj);layout=meta['layout'];refs=profile(meta);mesh=obj.data
     from .physics import describe
     from .morphs import collect_object_morph_specs
     extra,unused=describe(obj,meta)
+    if not mesh.polygons and can_hide_hat(meta):
+        return prepare_hidden_hat(obj,rig,meta,mode,refs,extra)
     morph_specs,morph_explicit=collect_object_morph_specs(obj)
     chains=extra.get('physics_chains',[])
     count=meta['bone_count']+sum(len(c['bones']) for c in chains)
-    require(not meta.get('morph_count'),meta['name']+' 含游戏原生表情，辅助骨无法保留表情曲线，请移出本批次')
+    native_names=refs.get('hair_profile',{}).get('native_targets',[])
+    if native_names:
+        from .bridge import read_model
+        from .morphs import native_hair_morphs
+        _,_,model,sha=read_model(Path(meta['file']),meta['scale'])
+        require(sha==meta['sha256'] and sorted(m.name for m in model.lods[0].morphs)==sorted(native_names),
+                '源网格与属性 JSON 的原生头发形态键不匹配')
+        extra['native_morphs']=native_hair_morphs(obj,native_names)
+        morph_explicit.update(native_names)
+    else:
+        require(not meta.get('morph_count'),meta['name']+' 含未支持的原生形态，请核对属性 JSON 的 MorphTargets')
     require(len(mesh.uv_layers)==meta['uv_count'] and meta['uv_count']>0,'UV 层数变化')
     _check_color_attributes(obj,meta['color_count'])
     require(meta['color_count']==1,f"{obj.name} 含 {len(mesh.color_attributes)} 层顶点色 {[a.name for a in mesh.color_attributes]}，当前打包配置要求保留 1 层原始顶点色")
     require(len(mesh.polygons)>0,'没有可导出的网格')
     for ob in [obj,rig]:
-        require(all(abs(x-(i==j))<1e-5 for i,row in enumerate(ob.matrix_world) for j,x in enumerate(row)),'请先应用物体位置、旋转和缩放')
+        require(all(abs(x-(i==j))<1e-5 for i,row in enumerate(ob.matrix_world) for j,x in enumerate(row)),
+                '物体模式单选 '+ob.name+'，按 Ctrl+A → 全部变换'+('。要去掉原帽子，在编辑模式删光面并保留物体即可' if ob==obj and can_hide_hat(meta) else ''))
     weight_preview,_=plan_weights(obj)
     slots,controls,key=compile_slots(obj,meta)
     for s in slots:valid_pkg(s['material'])
@@ -66,6 +111,8 @@ def prepare(obj,mode):
         render_slots(dict(slots=slots,**refs))
     ns='/Game/SPForge/'+layout['character']+'/M'+hashlib.sha256(meta['package'].encode()).hexdigest()[:12]
     skipped=[];notices=[]
+    if native_names:
+        notices.append('保留头发原生形态，游戏驱动 · '+'、'.join(native_names))
     if refs.get('accessory_profile'):
         notices.append('饰品沿用原骨架及渲染物理引用')
     if render and any(r.get('weighted') for r in (render.get('sampling') or {}).get('regions',())):
@@ -424,7 +471,9 @@ class SPCheck(bpy.types.Operator):
                     ui.label(text='构建时自动检查编队、角色展示和剧情，结果见兼容清单',icon='INFO')
                 unique=_validate_control_groups(plans)
                 for key,rows in unique.items():
-                    if len(rows)>1:ui.label(text=f"{key} · 共用按钮「{rows[0]['label']}」· {len(rows)} 个实例 · {len(rows[0]['images'])} 档（含原图）",icon='LINKED')
+                    if rows[0].get('visibility_id'):
+                        ui.label(text=key+' · 跨网格显隐 · '+'、'.join(rows[0]['visibility_meshes']),icon='LINKED')
+                    elif len(rows)>1:ui.label(text=f"{key} · 共用按钮「{rows[0]['label']}」· {len(rows)} 个实例 · {len(rows[0]['images'])} 档（含原图）",icon='LINKED')
                 morph_total=sum(len(p.get('morphs',())) for p in plans if not p.get('reuse_host') and not _is_retarget(p) and not _is_auto_morph(p))
                 if unique or morph_total:ui.label(text=f'切换面板  {len(unique)} 个按钮  {(len(unique)+9)//10} 页'+(f'  ·  {morph_total} 个形态键' if morph_total else ''),icon='WINDOW')
                 for p in plans:

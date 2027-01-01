@@ -2,9 +2,13 @@
 from pathlib import Path
 import struct, hashlib, math
 from inspect_body import read, getbody, tags
+from morph_stream import read_morph_stream
 from sp_global import _parse_name_batch
 from sp_index import check
 from struct import pack, unpack_from as U
+
+# FPackageObjectIndex::FromScriptPath("/Script/Engine.SkeletalMesh") on Windows.
+_SKELETAL_MESH_CLASS = 0x42D93E6ACFCE1861
 
 def audit_skin(sections, vertices, variable, maxinf, ix16, w16, skin, table):
     """Read the UE 5.4 section-local bone indices and quantized weights."""
@@ -47,7 +51,7 @@ class R:
  def arr(self,size):return self.skip(size*self.i())
  def buf(self,stride,count=None):
   w,n=self.f('II');check(w==stride and (count is None or count==n),f'{self.p}: bad array {w}x{n}, expected {stride}x{count}');return self.skip(w*n)
- def lod(self,nb,matcount,inspect_skin=False):
+ def lod(self,nb,matcount,inspect_skin=False,*,hidden=False):
   start=self.p
   flag,cls,out,inline=self.f('BBII');check((flag,out,inline)==(5,0,1),'Only complete inline PC LODs are supported');req=self.arr(2);sec=[];tri=nv=0
   for i in range(self.i()):
@@ -58,7 +62,10 @@ class R:
    self.skip(20)
    if not mask&1:
     dup=self.arr(4);lut=self.arr(8);check(len(lut)==8*n,'duplicate table')
-   check(self.i()==0,'disabled section');sec.append(dict(mat=mat,idx=idx,triangles=tris,first=first,verts=n,bone_count=len(bones)//2,dup=not bool(mask&1),
+   disabled_offset=self.p
+   check(self.i()==int(hidden),'unexpected section disable flag')
+   check(not hidden or (not shadow and not rt and tris==1 and n==3),'hidden hat has visible or non-placeholder geometry')
+   sec.append(dict(mat=mat,idx=idx,triangles=tris,first=first,verts=n,bone_count=len(bones)//2,dup=not bool(mask&1),disabled_offset=disabled_offset,
        visibility_offset=visibility_offset,bCastShadow=bool(shadow),bVisibleInRayTracing=bool(rt)));nv+=n;tri+=tris
   active=self.arr(2);size=self.i();stream=self.p
   self.skip(2);width=self.skip(1)[0];check(width in (2,4),'invalid indices');ib=self.buf(width,tri*3);indices=memoryview(ib).cast('H' if width==2 else 'I')
@@ -72,17 +79,28 @@ class R:
   self.skip(2);uv,verts,fp,hp=self.f('IIII');check(verts==nv and 1<=uv<=8,'uv count');self.buf(16 if hp else 8,nv);self.buf(8 if fp else 4,nv*uv)
   self.skip(2);variable,maxinf,nweights,nverts,ix16,w16=self.f('6I');check(nverts==nv,'skin vertex count');skin=self.buf(1,nweights*(2+ix16+w16));self.skip(2);nlook=self.i();table=self.buf(4,nlook)
   report=audit_skin(sec,nv,variable,maxinf,ix16,w16,skin,table) if inspect_skin else None
-  self.skip(2);check(self.f('II')==(4,nv),'colors');self.buf(4,nv);check(self.f('4I')==(0,0,0,0),'unexpected weights, ray tracing, morph or attributes');check(self.skip(2)==b'\5\1','unexpected half edges');check(self.p-stream==size,f'stream size {self.p-stream} vs {size}')
+  self.skip(2);check(self.f('II')==(4,nv),'colors');self.buf(4,nv)
+  check(self.f('2I')==(0,0),'unexpected skin weight profiles or ray tracing')
+  has_morph=self.i();check(has_morph in (0,1),'invalid GPU morph serialization flag')
+  stream_end=stream+size
+  check(self.p+6<=stream_end<=len(self.b),'invalid LOD stream boundary')
+  morph_stream=read_morph_stream(self,nv,stream_end-6) if has_morph else None
+  check(self.i()==0,'unexpected vertex attributes');check(self.skip(2)==b'\5\1','unexpected half edges');check(self.p==stream_end,f'stream size {self.p-stream} vs {size}')
   return dict(start=start,end=self.p,triangles=tri,vertices=nv,uv=uv,sections=sec,skin=report,sha256=hashlib.sha256(self.b[start:self.p]).hexdigest(),
-              index_offset=index_offset,index_width=width,position_offset=position_offset)
+              index_offset=index_offset,index_width=width,position_offset=position_offset,morph_stream=morph_stream)
 
-def decode(a,game=True):
- h,names,objs,e,bulk=getbody(a);z,stop=tags(e,names);r=R(e,stop);check(r.skip(6)==b'\0'*4+b'\x05\0','expected cooked strip');r.skip(56);mats=[]
+def decode(a,game=True,*,hidden=False):
+ h,names,objs,e,bulk=getbody(a)
+ mesh_index=max(range(len(objs)),key=lambda i:objs[i][2])
+ _,mesh_serial_offset,mesh_size=objs[mesh_index]
+ check(sum(size==mesh_size for _,_,size in objs)==1 and len(e)==mesh_size,'expected one largest export')
+ check(U('<Q',a,h[8]+72*mesh_index+32)[0]==_SKELETAL_MESH_CLASS,'largest export is not a SkeletalMesh')
+ z,stop=tags(e,names);r=R(e,stop);check(r.skip(6)==b'\0'*4+b'\x05\0','expected cooked strip');r.skip(56);mats=[]
  for i in range(r.i()):
   mi,idx,num,extra=r.f('iIII');check(not extra,'unsupported slot');mats.append((names[idx]+('_'+str(num-1) if num else ''),mi));r.skip(24)
  bones=r.arr(12);nb=len(bones)//12;check(len(r.arr(80))==nb*80 and len(r.arr(12))==nb*12,'skeleton arrays');check(r.i()==1,'not cooked');n=r.i();check(1<=n<=12 and n==U('<I',z['LODInfo'][-1])[0],'LODInfo mismatch')
- lods=[r.lod(nb,len(mats),game and i==0) for i in range(n)];tail=e[r.p:]
+ lods=[r.lod(nb,len(mats),game and i==0,hidden=hidden) for i in range(n)];tail=e[r.p:]
  if game:
-  check(r.skip(2)==b'\5\0','missing Nanite strip flags');check(r.skip(60)==bytes(60),'expected empty Nanite resources');check(U('<Q',a,h[6]-40)[0]==32 and U('<QqQII',a,h[6]-32)==(len(e)-58,-1,0,0,0),'Nanite bulk index')
+  check(r.skip(2)==b'\5\0','missing Nanite strip flags');check(r.skip(60)==bytes(60),'expected empty Nanite resources');check(U('<Q',a,h[6]-40)[0]==32 and U('<QqQII',a,h[6]-32)==(mesh_serial_offset+len(e)-58,-1,0,0,0),'Nanite bulk index')
  check(r.f('BBI')==(n,n,0) and r.p==len(e),'trailing counts');check(len(set(x['sha256'] for x in lods))==1,'differing LODs in repeated-LOD sample')
  return dict(n=n,bones=nb,slots=mats,first=lods[0],tail=len(tail),bytes=len(e),tags=list(z))

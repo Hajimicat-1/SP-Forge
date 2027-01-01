@@ -2,7 +2,7 @@
 
 Build Silver Palace character mods from Blender. Edit a body, hairstyle or accessory, connect materials to the original game slots, and package the selected meshes for one character. You can add hotkeys and color choices without opening the Unreal Editor interface.
 
-**[Download SP Forge for Blender](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.1/sp_editable_import-1.6.1.zip)**  ·  [User guide](USER_GUIDE.md)  ·  [Release notes](https://github.com/Hajimicat-1/SP-Forge/releases/tag/v1.6.1)
+**[Download SP Forge for Blender](https://github.com/Hajimicat-1/SP-Forge/releases/download/v1.6.6/sp_editable_import-1.6.6.zip)**  ·  [User guide](USER_GUIDE.md)  ·  [Release notes](https://github.com/Hajimicat-1/SP-Forge/releases/tag/v1.6.6)
 
 The Blender interface is in **Simplified Chinese**. This guide describes the controls in English by position, icon and menu order.
 
@@ -27,6 +27,15 @@ UE includes the two Epic plugins the build uses. The ZIP contains the source for
 4. In the row of two buttons above the build status, click the **check mark** on the left, review the output list, then click the **package** on the right. The build produces a ZIP with one or more matching sets of `.pak`, `.ucas` and `.utoc` files. Keep all sets from the same build together.
 
 See the [control map](USER_GUIDE.md#find-the-controls), [body and hair recipes](USER_GUIDE.md#choose-what-to-package) and [troubleshooting guide](USER_GUIDE.md#troubleshooting).
+
+## Changes in 1.6.6
+
+- **[Cross-mesh outfit switches](USER_GUIDE.md#link-visibility-across-meshes)** — Connect a hat's purple visibility output to a body outfit group. Both meshes follow the same button, shortcut and saved choice. Keep green material assignments on their own meshes.
+- **[Empty hats](USER_GUIDE.md#remove-a-hat)** — Delete the faces and include the hat object in the build. SP Forge creates hidden placeholders on the export copy. No extra plane or checkbox is needed.
+- **[Native hair shapes](USER_GUIDE.md#native-hair-shapes)** — Compatible hair meshes retain their game-driven morph targets, including the shape that fits hair under a hat.
+- **Body export** — A body with complete physics references can now export when its SkeletalMesh JSON explicitly sets the post-process animation blueprint to `null`.
+
+Restart Blender after updating. Rebuild your mod to include the new controls.
 
 ## Changes in 1.6.1
 

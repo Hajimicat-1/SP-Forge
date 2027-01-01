@@ -104,6 +104,14 @@ def long_package(value):
 
 
 _PATH_KEYS = ("ObjectPath", "AssetPathName", "PathName", "PackageName", "PackagePath")
+_POST_KEYS = ("PostProcessAnimBlueprint", "PostProcessAnimationBlueprint", "PostProcessAnimInstance")
+
+
+def explicit_null_post(candidate):
+    """Only an actual JSON null on the selected mesh confirms an empty native binding."""
+    record = candidate.get("mesh_record", {})
+    values = list(_values(record, *_POST_KEYS))
+    return bool(values) and all(value is None for value in values)
 
 
 def _asset_package(value):
@@ -339,10 +347,7 @@ def read_sidecar(model_path: Path, lod_index=0, expected_package="", *, include_
             slots=slots,
             skeleton=_first(_asset_package, _values(record, "Skeleton")),
             physics=_first(_asset_package, _values(record, "PhysicsAsset", "Physics")),
-            post_process=_first(
-                _asset_package,
-                _values(record, "PostProcessAnimBlueprint", "PostProcessAnimationBlueprint", "PostProcessAnimInstance"),
-            ),
+            post_process=_first(_asset_package, _values(record, *_POST_KEYS)),
             package=package,
             lod_sections=_lod_sections(record, lod_info, lod_index),
         )
